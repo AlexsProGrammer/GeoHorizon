@@ -109,16 +109,37 @@ def sample_grid_points(search_area, grid_step_m: float) -> list[tuple]:
 
 
 def score_viewshed(visibility: np.ndarray, cone: np.ndarray) -> float:
-    """Sky visibility ratio: visible cells inside the cone / cells in the cone.
+    """Mean per-ray clear-distance fraction within the cone.
 
-    Returns a value in ``[0.0, 1.0]``. A position where every cell in the
-    viewing cone is unobstructed scores 1.0; a fully blocked position scores 0.0.
+    The area search and the point LOS engine share the same conceptual metric:
+    a score should reflect how much of the view stays clear before the first
+    blocking point, not just how many cells happen to be visible. We approximate
+    that by splitting the cone into angular sectors, measuring the clear ratio in
+    each sector, and averaging those sector fractions.
     """
-    in_cone = int(np.count_nonzero(cone))
-    if in_cone == 0:
+    cone_mask = np.asarray(cone, dtype=bool)
+    if cone_mask.size == 0 or not np.any(cone_mask):
         return 0.0
-    visible = int(np.count_nonzero((visibility > 0) & cone))
-    return visible / in_cone
+
+    visibility = np.asarray(visibility, dtype=np.float64)
+    h, w = visibility.shape
+    cy = (h - 1) / 2.0
+    cx = (w - 1) / 2.0
+    yy, xx = np.indices((h, w), dtype=np.float64)
+    angle = np.mod(np.arctan2(xx - cx, yy - cy) + 2.0 * np.pi, 2.0 * np.pi)
+    sectors = np.floor((angle / (2.0 * np.pi)) * 12.0).astype(int)
+    sector_scores: list[float] = []
+    for sector_idx in range(12):
+        sector_mask = cone_mask & (sectors == sector_idx)
+        total = int(np.count_nonzero(sector_mask))
+        if total == 0:
+            continue
+        visible = int(np.count_nonzero(sector_mask & (visibility > 0)))
+        sector_scores.append(visible / total)
+
+    if not sector_scores:
+        return 0.0
+    return float(np.mean(sector_scores))
 
 
 def score_viewshed_panoramic(

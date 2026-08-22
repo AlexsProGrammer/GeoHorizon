@@ -21,9 +21,17 @@ const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] }
 type TaskResult = FeatureCollection | { samples?: FeatureCollection; [key: string]: unknown }
 
 // Threshold coloring for area-search results (matches the legend: green/yellow/red).
-function resultColor(score: number): string {
-  if (score >= 0.7) return '#22c55e'
-  if (score >= 0.3) return '#eab308'
+function resultColor(score: number, scores: number[] = []): string {
+  if (!scores.length) {
+    if (score >= 0.7) return '#22c55e'
+    if (score >= 0.3) return '#eab308'
+    return '#ef4444'
+  }
+
+  const sorted = [...scores].sort((a, b) => a - b)
+  const percentile = sorted.length ? (sorted.filter((v) => v <= score).length / sorted.length) : 0
+  if (percentile >= 0.7) return '#22c55e'
+  if (percentile >= 0.3) return '#eab308'
   return '#ef4444'
 }
 function resultVisible(score: number, vis: { green: boolean; yellow: boolean; red: boolean }): boolean {
@@ -232,6 +240,10 @@ export default function MapView() {
     const arcSource = map.getSource('gh-horizon-arc') as maplibregl.GeoJSONSource | undefined
 
     const areaCollection = extractResultFeatures(resultGeoJSON)
+    const areaScores = areaCollection.features
+      .filter((f: Feature<Geometry>) => f.geometry.type === 'Point')
+      .map((f: Feature<Geometry>) => Number(f.properties?.score ?? 0))
+      .filter((score) => Number.isFinite(score))
     const areaFeats = areaCollection.features.filter((f: Feature<Geometry>) => {
       if (f.geometry.type !== 'Point') return false
       const state = String(f.properties?.state ?? '')
@@ -242,9 +254,10 @@ export default function MapView() {
       return resultVisible(score, legendVisibility)
     }).map((f: Feature<Geometry>) => {
       const state = String(f.properties?.state ?? '')
+      const rawScore = Number(f.properties?.score ?? 0)
       const props = {
         ...f.properties,
-        color: state ? pointStateColor(state) : resultColor((f.properties?.score as number | undefined) ?? 0),
+        color: state ? pointStateColor(state) : resultColor(rawScore, areaScores),
       }
       return { type: 'Feature', properties: props, geometry: f.geometry } as Feature<Geometry>
     })

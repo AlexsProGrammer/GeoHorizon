@@ -65,6 +65,16 @@ def test_score_viewshed_perfect_and_blocked():
     assert score_viewshed(vis, cone) == 0.5
 
 
+def test_score_viewshed_matches_sector_clear_fraction():
+    vis = np.zeros((10, 10), dtype=np.uint8)
+    vis[0:5, :] = 1
+    cone = np.ones((10, 10), dtype=bool)
+
+    scored = score_viewshed(vis, cone)
+    assert 0.0 < scored < 1.0
+    assert scored == pytest.approx(0.5, abs=1e-6)
+
+
 def test_area_search_returns_scored_feature_collection(tmp_path, monkeypatch):
     cog = tmp_path / "cog.tif"
     _make_cog(cog)

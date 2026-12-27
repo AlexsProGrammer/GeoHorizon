@@ -5,7 +5,7 @@ const EARTH_RADIUS_KM = 6371
 const METERS_PER_KM = 1000
 const EARTH_RADIUS_M = 6371000
 
-function destinationPoint(
+export function destinationPoint(
   lng: number,
   lat: number,
   distanceMeters: number,
@@ -240,4 +240,13 @@ export function estimateGridPointCount(
   if (!polygon || gridStepM <= 0) return 0
   const areaKm2 = polygonAreaKm2(polygon)
   return Math.round((areaKm2 * METERS_PER_KM * METERS_PER_KM) / (gridStepM * gridStepM))
+}
+
+/** Great-circle distance between two ``[lng, lat]`` positions. */
+export function distanceM(a: number[], b: number[]): number {
+  const rad = Math.PI / 180
+  const h =
+    Math.sin(((b[1] - a[1]) * rad) / 2) ** 2 +
+    Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(((b[0] - a[0]) * rad) / 2) ** 2
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h))
 }

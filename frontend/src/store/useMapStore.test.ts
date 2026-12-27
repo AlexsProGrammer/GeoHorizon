@@ -63,6 +63,52 @@ describe('jobs', () => {
     expect(api.cancelJob).toHaveBeenCalledWith('job')
   })
 
+  it('keeps one result per mode', async () => {
+    await submit()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(store().result).toBe(RESULT))
+    store().setSearchMode('area')
+    expect(store().result).toBeNull()
+    store().setSearchMode('point')
+    expect(store().result).toBe(RESULT)
+    expect(isOutdated(store())).toBe(false)
+  })
+
+  it('checks a spot of an area result and goes back without calculating', async () => {
+    useMapStore.setState({
+      dataset: 'dem.tif', searchMode: 'area', result: RESULT, resultKey: 'area request',
+    })
+    await store().checkSpot(12.7, 47.9)
+    expect(store().searchMode).toBe('point')
+    expect(store().observer).toEqual([12.7, 47.9])
+    expect(api.startPointView).toHaveBeenCalledTimes(1)
+
+    store().setSearchMode('area')
+    expect(store().result).toBe(RESULT)
+    expect(store().resultKey).toBe('area request')
+    expect(api.startAreaSearch).not.toHaveBeenCalled()
+  })
+
+  it('switches the goal without a request and keeps the result current', async () => {
+    await submit()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(store().result).toBe(RESULT))
+    vi.mocked(api.startPointView).mockClear()
+    store().set({ goal: 'far', minScore: 0.5 })
+    expect(isOutdated(store())).toBe(false)
+    expect(api.startPointView).not.toHaveBeenCalled()
+  })
+
+  it('opens a shared view', () => {
+    store().openView({
+      searchMode: 'area', azimuth: 90,
+      vertices: [[12.6, 47.8], [12.7, 47.8], [12.7, 47.9]],
+    })
+    expect(store().azimuth).toBe(90)
+    expect(store().searchPolygon?.geometry.coordinates[0]).toHaveLength(4)
+    expect(store().estimatedPointCount).toBeGreaterThan(0)
+  })
+
   it('cancels the running job when the mode changes', async () => {
     await submit()
     store().setSearchMode('area')

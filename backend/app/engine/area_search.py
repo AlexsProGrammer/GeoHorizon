@@ -30,7 +30,7 @@ CANCEL_EVERY = 16
 NO_DATA = {
     "score": None, "known_fraction": 0.0, "mean_horizon_deg": None,
     "worst_horizon_deg": None, "worst_azimuth": None, "checked_km": 0.0,
-    "view_distance_km": 0.0, "ground_m": None, "eye_m": None,
+    "view_distance_km": 0.0, "largest_blocked_deg": None, "ground_m": None, "eye_m": None,
 }
 
 

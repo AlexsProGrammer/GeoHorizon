@@ -16,6 +16,9 @@ export interface Settings {
   buildingHeight: number
   displaySpacingM: number
   gridStepM: number
+  skipBuildingsWater: boolean
+  skipDenseForest: boolean
+  maxPathDistanceM: number | null
 }
 
 export interface RequestInput extends Settings {
@@ -41,7 +44,14 @@ export function buildRequest(input: RequestInput): PointRequest | AreaSearchRequ
   }
   if (input.searchMode === 'area') {
     if (!input.searchPolygon) return null
-    return { ...common, search_area: input.searchPolygon.geometry, grid_step_m: input.gridStepM }
+    return {
+      ...common,
+      search_area: input.searchPolygon.geometry,
+      grid_step_m: input.gridStepM,
+      skip_buildings_water: input.skipBuildingsWater,
+      skip_dense_forest: input.skipDenseForest,
+      max_path_distance_m: input.maxPathDistanceM,
+    }
   }
   if (!input.observer) return null
   const [lng, lat] = input.observer

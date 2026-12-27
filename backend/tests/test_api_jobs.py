@@ -23,6 +23,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.api import viewshed, ws
 from app.core import jobs, results, settings
 from app.engine import area_search, terrain_model
+from app.engine.access import Access
 from app.engine.geo import OutsideDatasetError
 from app.engine.terrain_tiles import render_terrain_tile
 from app.main import app
@@ -86,6 +87,10 @@ def data(tmp_path, monkeypatch, redis_server):
     monkeypatch.setattr(viewshed, "coverage_warnings", lambda *_: [])
     monkeypatch.setattr(viewshed, "SessionLocal", _Session)
     monkeypatch.setattr(viewshed_tasks, "SessionLocal", _Session)
+    nothing = np.empty(0, dtype=object)
+    monkeypatch.setattr(
+        viewshed_tasks, "load_access", lambda *_: Access(nothing, nothing, False, [])
+    )
     monkeypatch.setattr(terrain_model, "fetch_obstacles", lambda *_: (empty, empty))
     monkeypatch.setattr(terrain_model, "coverage_warnings", lambda *_: [])
     monkeypatch.setattr(celery_app.conf, "task_always_eager", True)

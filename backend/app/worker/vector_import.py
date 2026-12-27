@@ -6,6 +6,7 @@ import json
 import struct
 import zlib
 from pathlib import Path
+from typing import Callable
 
 import geopandas as gpd
 import pandas as pd
@@ -13,11 +14,21 @@ import shapely
 from pyrosm import OSM
 from pyrosm.proto.fileformat_pb2 import Blob, BlobHeader
 from pyrosm.proto.osmformat_pb2 import HeaderBlock
-from shapely.geometry import MultiPolygon, box
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, box
 from sqlalchemy import text
 
 from app.models.gis import upsert_dataset
 from app.worker.osm_heights import obstacle_height
+
+# highway value -> class. Motorways and trunk roads are left out on purpose.
+WAY_CLASSES = {
+    "path": "path", "footway": "path", "bridleway": "path", "steps": "path",
+    "cycleway": "path", "pedestrian": "path",
+    "track": "track",
+    "residential": "road", "living_street": "road", "service": "road", "unclassified": "road",
+    "tertiary": "road", "secondary": "road", "primary": "road",
+}
+ACCESS_KINDS = ("way", "water")
 
 # kind -> OSM filter. ``None`` reads with pyrosm's building reader.
 LAYERS = {
@@ -27,6 +38,9 @@ LAYERS = {
     "tree_row": {"natural": ["tree_row"]},
     "tree": {"natural": ["tree"]},
     "hedge": {"barrier": ["hedge"]},
+    # Not obstacles: used to find positions that can be reached.
+    "way": {"highway": list(WAY_CLASSES)},
+    "water": {"natural": ["water"], "waterway": ["riverbank"]},
 }
 # Half widths / radius in metres for features mapped as lines or points.
 BUFFER_M = {"tree_row": 4.0, "tree": 3.0, "hedge": 1.0}
@@ -126,16 +140,69 @@ def prepare_layer(kind: str, frame: gpd.GeoDataFrame | None) -> gpd.GeoDataFrame
     return None if out.empty else out
 
 
-def import_obstacles(engine, path: Path) -> dict:
+def _lines(geometry) -> MultiLineString | None:
+    """The lines of a geometry; the outline of an area."""
+    parts = []
+    stack = [geometry]
+    while stack:
+        part = stack.pop()
+        if part.geom_type == "Polygon":
+            stack.append(part.boundary)
+        elif hasattr(part, "geoms"):
+            stack.extend(part.geoms)
+        elif part.geom_type in ("LineString", "LinearRing") and not part.is_empty:
+            parts.append(LineString(part.coords))
+    return MultiLineString(parts) if parts else None
+
+
+def prepare_access_layer(kind: str, frame: gpd.GeoDataFrame | None) -> gpd.GeoDataFrame | None:
+    """Convert ways or water to their table layout."""
+    if frame is None or frame.empty:
+        return None
+    frame = frame[frame.geometry.notna() & ~frame.geometry.is_empty]
+    if frame.empty:
+        return None
+    frame = frame.set_crs(4326) if frame.crs is None else frame.to_crs(4326)
+    geometry = shapely.make_valid(frame.geometry.values)
+    convert = _lines if kind == "way" else _polygons
+    values = {
+        "osm_type": frame["osm_type"].to_list(),
+        "osm_id": frame["id"].astype("int64").to_list(),
+    }
+    if kind == "way":
+        values["road_class"] = [WAY_CLASSES.get(v) for v in _tag(frame, "highway")]
+    else:
+        values["name"] = _tag(frame, "name")
+    out = gpd.GeoDataFrame(values, geometry=[convert(g) for g in geometry], crs=4326)
+    out = out[out.geometry.notna()].rename_geometry("geom")
+    return None if out.empty else out
+
+
+def import_obstacles(
+    engine, path: Path, on_progress: Callable[[int, str], None] = lambda progress, step: None,
+) -> dict:
     """Replace everything previously imported from ``path`` in one transaction."""
     path = Path(path)
-    layers = {kind: prepare_layer(kind, frame) for kind, frame in read_osm_layers(path).items()}
-    present = [frame for frame in layers.values() if frame is not None]
+    on_progress(5, "Reading OpenStreetMap data")
+    raw = read_osm_layers(path)
+    on_progress(60, "Converting shapes")
+    layers = {
+        kind: (prepare_access_layer if kind in ACCESS_KINDS else prepare_layer)(kind, frame)
+        for kind, frame in raw.items()
+    }
+    # Every kind is listed in the counts: this marks files with ways and water.
+    for kind in ACCESS_KINDS:
+        layers.setdefault(kind, None)
+    present = [f for kind, f in layers.items() if f is not None and kind not in ACCESS_KINDS]
     if not present:
         raise ValueError(f"No buildings or vegetation found in {path.name}")
 
     counts = {kind: 0 if f is None else len(f) for kind, f in layers.items()}
-    known = {kind: 0 if f is None else int(f["estimated_height"].notna().sum()) for kind, f in layers.items()}
+    known = {
+        kind: 0 if f is None else int(f["estimated_height"].notna().sum())
+        for kind, f in layers.items()
+        if kind not in ACCESS_KINDS
+    }
 
     coverage = header_bbox(path)
     if coverage is None:
@@ -147,8 +214,11 @@ def import_obstacles(engine, path: Path) -> dict:
 
     tables = {
         "buildings": [layers["building"]],
-        "forests": [f for kind, f in layers.items() if kind != "building"],
+        "forests": [f for kind, f in layers.items() if kind not in ("building", *ACCESS_KINDS)],
+        "ways": [layers["way"]],
+        "water": [layers["water"]],
     }
+    on_progress(75, "Writing to the database")
     with engine.begin() as conn:
         for table, frames in tables.items():
             # Rows without a source file predate repeatable imports.

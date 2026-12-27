@@ -10,6 +10,24 @@ export const QUALITY = {
   grey: { min: null, color: '#9ca3af', label: 'Not enough data' },
 } as const
 
+/** What a position is rated by: the open sky, or how far the landscape is visible. */
+export type Goal = 'sky' | 'far'
+
+export const GOAL_LABELS: Record<Goal, Record<keyof typeof QUALITY, string>> = {
+  sky: {
+    green: QUALITY.green.label,
+    yellow: QUALITY.yellow.label,
+    red: QUALITY.red.label,
+    grey: QUALITY.grey.label,
+  },
+  far: {
+    green: 'Far view (70–100% of radius)',
+    yellow: 'Medium view (30–70%)',
+    red: 'Short view (0–30%)',
+    grey: QUALITY.grey.label,
+  },
+}
+
 export type QualityKey = keyof typeof QUALITY
 export type QualityVisibility = Record<QualityKey, boolean>
 
@@ -45,6 +63,43 @@ export const SCORE_CATEGORY = [
   ['step', ['get', 'score'], 'red', QUALITY.yellow.min, 'yellow', QUALITY.green.min, 'green'],
   'grey',
 ] as unknown as ExpressionSpecification
+
+/** Quality of an area dot for the far view goal: view distance / radius. */
+export function farCategory(radiusKm: number): ExpressionSpecification {
+  return [
+    'case',
+    ['==', ['typeof', ['get', 'ground_m']], 'number'],
+    [
+      'step', ['get', 'view_distance_km'], 'red',
+      QUALITY.yellow.min * radiusKm, 'yellow',
+      QUALITY.green.min * radiusKm, 'green',
+    ],
+    'grey',
+  ] as unknown as ExpressionSpecification
+}
+
+export const goalCategory = (goal: Goal, radiusKm: number) =>
+  goal === 'far' ? farCategory(radiusKm) : SCORE_CATEGORY
+
+/** Filters that hide area dots without a new calculation. */
+export interface SpotFilters {
+  minScore: number | null
+  maxBlockedDeg: number | null
+}
+
+export function areaFilter(
+  category: ExpressionSpecification,
+  visibility: QualityVisibility,
+  { minScore, maxBlockedDeg }: SpotFilters,
+): FilterSpecification {
+  const parts: unknown[] = [visibilityFilter(category, visibility)]
+  // Missing values are replaced by one that fails the comparison.
+  if (minScore !== null) parts.push(['>=', ['number', ['get', 'score'], -1], minScore])
+  if (maxBlockedDeg !== null) {
+    parts.push(['<=', ['number', ['get', 'largest_blocked_deg'], 999], maxBlockedDeg])
+  }
+  return ['all', ...parts] as unknown as FilterSpecification
+}
 
 function lookup(property: string, table: Record<string, QualityKey>): ExpressionSpecification {
   return [

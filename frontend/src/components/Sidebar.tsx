@@ -1,9 +1,15 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Ban, Crosshair, Map as MapIcon, MapPin, Mountain, Play, X } from 'lucide-react'
 import { canCalculate, useMapStore } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
 import { areaLimitError } from '../services/request'
+import { PRESETS } from '../services/presets'
+import { RANGES } from '../services/share'
+import DataManager from './DataManager'
 import Legend from './Legend'
+import { buttonClass } from './ResultsPanel'
+import SharePanel from './SharePanel'
+import Slider from './Slider'
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const state = useMapStore()
@@ -142,65 +148,145 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
         </select>
       </section>
 
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-zinc-700">Goal</h2>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1">
+          {(['sky', 'far'] as const).map((goal) => (
+            <button
+              key={goal}
+              aria-pressed={state.goal === goal}
+              onClick={() => set({ goal })}
+              className={`rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${
+                state.goal === goal
+                  ? 'bg-white text-emerald-700 shadow-sm'
+                  : 'text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              {goal === 'sky' ? 'Sky / horizon' : 'Far landscape'}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1">
+          {PRESETS.map((preset) => (
+            <button key={preset.label} onClick={() => set(preset.settings)} className={buttonClass}>
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {!panoramicMode && (
         <>
-          <Slider label="Azimuth" value={azimuth} display={`${azimuth}°`} min={0} max={359} step={1}
-            help="Direction of view, clockwise from true north."
-            onChange={(v) => set({ azimuth: v })} />
-          <Slider label="Field of View" value={fov} display={`${fov}°`} min={10} max={355} step={5}
+          <div>
+            <Slider label="Azimuth" value={azimuth} unit="°" {...RANGES.azimuth}
+              help="Direction of view, clockwise from true north. Drag the handle on the map to turn it."
+              onChange={(v) => set({ azimuth: v })} />
+            <div className="mt-1 grid grid-cols-8 gap-0.5">
+              {COMPASS.map((name, i) => (
+                <button key={name} aria-pressed={azimuth === i * 45}
+                  onClick={() => set({ azimuth: i * 45 })}
+                  className={`rounded border px-0 py-1 text-xs font-semibold ${
+                    azimuth === i * 45
+                      ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
+                      : 'border-zinc-300 text-zinc-700 hover:bg-zinc-100'
+                  }`}>
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Slider label="Field of View" value={fov} unit="°" {...RANGES.fov}
             onChange={(v) => set({ fov: v })} />
         </>
       )}
-      <Slider label="Target altitude" value={targetAltitudeDeg} display={`${targetAltitudeDeg}°`}
-        min={0} max={45} step={0.5} help="Height above the horizon that must be free."
+      <Slider label="Target altitude" value={targetAltitudeDeg} unit="°" {...RANGES.targetAltitudeDeg}
+        help="Height above the horizon that must be free."
         onChange={(v) => set({ targetAltitudeDeg: v })} />
-      <Slider label="Landscape radius" value={radiusKm} display={`${radiusKm} km`} min={1} max={50} step={1}
+      <Slider label="Landscape radius" value={radiusKm} unit="km" {...RANGES.radiusKm}
         help={searchMode === 'point'
           ? 'How far the dots show which ground you can see.'
           : 'Range for the view distance of each position.'}
         onChange={(v) => set({ radiusKm: v })} />
-      <Slider label="Check distance" value={horizonKm} display={`${horizonKm} km`} min={5} max={200} step={5}
+      <Slider label="Check distance" value={horizonKm} unit="km" {...RANGES.horizonKm}
         help="How far to look for mountains that block the horizon."
         onChange={(v) => set({ horizonKm: v })} />
 
       {searchMode === 'point' ? (
-        <Slider label="Dot spacing (display only)" value={displaySpacingM} display={`${displaySpacingM} m`}
-          min={10} max={500} step={10} onChange={(v) => set({ displaySpacingM: v })} />
+        <Slider label="Dot spacing (display only)" value={displaySpacingM} unit="m"
+          {...RANGES.displaySpacingM} onChange={(v) => set({ displaySpacingM: v })} />
       ) : (
-        <section>
-          <Slider label="Grid Step" value={gridStepM} display={`${gridStepM} m`} min={10} max={500} step={10}
-            onChange={(v) => set({ gridStepM: v })} />
-          <p className="mt-1 text-xs text-zinc-500">
-            ≈ {estimatedPointCount.toLocaleString()} positions
-          </p>
-          {limitError && <p className="mt-1 text-xs font-semibold text-red-600">{limitError}</p>}
-        </section>
+        <>
+          <section>
+            <Slider label="Grid Step" value={gridStepM} unit="m" {...RANGES.gridStepM}
+              onChange={(v) => set({ gridStepM: v })} />
+            <p className="mt-1 text-xs text-zinc-500">
+              ≈ {estimatedPointCount.toLocaleString()} positions
+            </p>
+            {limitError && <p className="mt-1 text-xs font-semibold text-red-600">{limitError}</p>}
+          </section>
+
+          <Group title="Reachable places">
+            <Check label="Skip buildings and water" checked={state.skipBuildingsWater}
+              onChange={(v) => set({ skipBuildingsWater: v })} />
+            <Check label="Skip dense forest" checked={state.skipDenseForest}
+              onChange={(v) => set({ skipDenseForest: v })} />
+            <label className="flex items-center justify-between gap-2">
+              Max. distance to a path
+              <select
+                value={state.maxPathDistanceM ?? ''}
+                onChange={(e) => set({ maxPathDistanceM: Number(e.target.value) || null })}
+                className={selectClass}
+              >
+                <option value="">Off</option>
+                {[50, 100, 250, 500].map((m) => (
+                  <option key={m} value={m}>{m} m</option>
+                ))}
+              </select>
+            </label>
+            <p className="text-zinc-500">Access rights are not checked.</p>
+          </Group>
+
+          <Group title="Filter results">
+            <label className="flex items-center justify-between gap-2">
+              Minimum open share
+              <select
+                value={state.minScore ?? ''}
+                onChange={(e) => set({ minScore: e.target.value ? Number(e.target.value) : null })}
+                className={selectClass}
+              >
+                <option value="">Off</option>
+                {[0.3, 0.5, 0.7, 0.9, 1].map((share) => (
+                  <option key={share} value={share}>{share * 100}%</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center justify-between gap-2">
+              No obstacle wider than
+              <select
+                value={state.maxBlockedDeg ?? ''}
+                onChange={(e) =>
+                  set({ maxBlockedDeg: e.target.value ? Number(e.target.value) : null })
+                }
+                className={selectClass}
+              >
+                <option value="">Off</option>
+                {[0, 2, 5, 10, 20, 45].map((deg) => (
+                  <option key={deg} value={deg}>{deg}°</option>
+                ))}
+              </select>
+            </label>
+          </Group>
+        </>
       )}
 
-      <Slider label="Default tree height" value={treeHeight} display={`${treeHeight} m`} min={0} max={100} step={1}
+      <Slider label="Default tree height" value={treeHeight} unit="m" {...RANGES.treeHeight}
         help="For forests without a known height." onChange={(v) => set({ treeHeight: v })} />
-      <Slider label="Default building height" value={buildingHeight} display={`${buildingHeight} m`} min={0} max={100} step={1}
+      <Slider label="Default building height" value={buildingHeight} unit="m" {...RANGES.buildingHeight}
         help="For buildings without a known height." onChange={(v) => set({ buildingHeight: v })} />
-
-      <section>
-        <label className="mb-1 flex items-center justify-between text-sm font-semibold text-zinc-700">
-          <span>Observer Height</span>
-          <span className="font-normal text-zinc-500">{observerHeight} m</span>
-        </label>
-        <input
-          type="number"
-          value={observerHeight}
-          min={0}
-          max={500}
-          step={0.1}
-          onChange={(e) => set({ observerHeight: Math.min(500, Math.max(0, Number(e.target.value))) })}
-          className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-800"
-        />
-      </section>
-
-      <Slider label="3D terrain (display only)" value={terrainExaggeration}
-        display={`${terrainExaggeration.toFixed(1)}×`} min={1} max={2} step={0.1}
-        onChange={(v) => set({ terrainExaggeration: v })} />
+      <Slider label="Observer height" value={observerHeight} unit="m" {...RANGES.observerHeight}
+        onChange={(v) => set({ observerHeight: v })} />
+      <Slider label="3D terrain (display only)" value={terrainExaggeration} unit="×" min={1} max={2}
+        step={0.1} onChange={(v) => set({ terrainExaggeration: v })} />
 
       {result && <Legend />}
 
@@ -228,47 +314,40 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           </button>
         )}
       </div>
+
+      <Group title="Share and favourites">
+        <SharePanel />
+      </Group>
+      <Group title="Data">
+        <DataManager />
+      </Group>
     </aside>
   )
 }
 
-function Slider({
-  label,
-  value,
-  display,
-  min,
-  max,
-  step,
-  help,
-  onChange,
-}: {
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+const selectClass = 'rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs text-zinc-800'
+
+/** A section that starts closed. */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rounded-lg border border-zinc-200 p-2">
+      <summary className="cursor-pointer text-sm font-semibold text-zinc-700">{title}</summary>
+      <div className="mt-2 flex flex-col gap-2 text-xs text-zinc-800">{children}</div>
+    </details>
+  )
+}
+
+function Check({ label, checked, onChange }: {
   label: string
-  value: number
-  display: string
-  min: number
-  max: number
-  step: number
-  help?: string
-  onChange: (v: number) => void
+  checked: boolean
+  onChange: (checked: boolean) => void
 }) {
   return (
-    <section>
-      <label className="block">
-        <span className="mb-1 flex items-center justify-between text-sm font-semibold text-zinc-700">
-          <span>{label}</span>
-          <span className="font-normal text-zinc-500">{display}</span>
-        </span>
-        <input
-          type="range"
-          value={value}
-          min={min}
-          max={max}
-          step={step}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className="w-full accent-emerald-600"
-        />
-      </label>
-      {help && <p className="text-xs text-zinc-500">{help}</p>}
-    </section>
+    <label className="flex items-center gap-2">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 accent-emerald-600" />
+      {label}
+    </label>
   )
 }

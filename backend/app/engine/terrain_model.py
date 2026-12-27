@@ -20,7 +20,12 @@ from sqlalchemy import select
 
 from app.core.settings import PROCESSED_DIR
 from app.engine.coverage import coverage_warnings
-from app.engine.dsm_builder import build_dsm, crop_dem_window, fetch_obstacles
+from app.engine.dsm_builder import (
+    build_dsm,
+    crop_dem_window,
+    fetch_obstacles,
+    forest_mask,
+)
 from app.engine.geo import DatasetError, resolve_crs
 from app.models.gis import Dataset
 
@@ -51,6 +56,7 @@ class TerrainModel:
     far: Grid  # bare ground, coarse
     crs: CRS
     warnings: list[dict]
+    forest_mask: np.ndarray | None = None  # dense forest on the near grid
 
 
 def _grid(data: np.ndarray, transform) -> Grid:
@@ -142,4 +148,5 @@ def build_terrain_model(
         far=Grid(data=far, x0=west, y0=north, cell=FAR_CELL_M),
         crs=crs,
         warnings=coverage_warnings(db, area_4326),
+        forest_mask=forest_mask(forests, transform, data.shape, crs),
     )

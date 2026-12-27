@@ -14,7 +14,7 @@ from geoalchemy2.shape import to_shape
 from pyproj import Transformer
 from shapely.geometry import Point, mapping, shape
 from shapely.ops import transform as shp_transform
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.api.schemas import AreaSearchRequest, PointRequest
 from app.core import jobs, settings
@@ -195,6 +195,39 @@ def elevation(lng: float, lat: float, dataset: str | None = None):
                 raise HTTPException(status_code=404, detail="No elevation dataset imported")
             name = rows[0].filename
     return {"elevation": _sample(settings.PROCESSED_DIR / name, lng, lat)}
+
+
+# Below this zoom a tile would hold too many objects to draw.
+OBSTACLE_MIN_ZOOM = 12
+
+_OBSTACLE_LAYER = """
+    WITH tile AS (SELECT ST_TileEnvelope(:z, :x, :y) AS area)
+    SELECT ST_AsMVT(shapes, '{layer}') FROM (
+        SELECT ST_AsMVTGeom(ST_Transform(o.geom, 3857), tile.area) AS geom,
+               o.estimated_height AS height
+        FROM {table} AS o, tile
+        WHERE o.geom && ST_Transform(tile.area, 4326)
+    ) AS shapes
+"""
+
+
+@router.get("/obstacles/{z}/{x}/{y}.pbf")
+def obstacle_tile(z: int, x: int, y: int):
+    """Vector tile with the buildings and vegetation the calculation uses."""
+    if not (OBSTACLE_MIN_ZOOM <= z <= 22 and 0 <= x < 1 << z and 0 <= y < 1 << z):
+        raise HTTPException(status_code=404, detail="No such tile")
+    with SessionLocal() as session:
+        # A tile with several layers is the concatenation of one per layer.
+        tile = b"".join(
+            bytes(session.execute(
+                text(_OBSTACLE_LAYER.format(layer=layer, table=table)), {"z": z, "x": x, "y": y}
+            ).scalar() or b"")
+            for layer, table in (("vegetation", "forests"), ("buildings", "buildings"))
+        )
+    return Response(
+        content=tile, media_type="application/vnd.mapbox-vector-tile",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @router.get("/terrain/{dataset}/{z}/{x}/{y}.png")

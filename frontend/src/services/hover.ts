@@ -18,6 +18,10 @@ export function areaDotLines(p: Partial<ViewSummary>): string[] {
     `Horizon: average ${degrees(p.mean_horizon_deg)}`,
     `Highest: ${worst}`,
     `View distance: ${(p.view_distance_km ?? 0).toFixed(1)} km`,
+    ...(typeof p.largest_blocked_deg === 'number'
+      ? [`Widest obstacle: ${Math.round(p.largest_blocked_deg)}°`]
+      : []),
+    ...(typeof p.path_distance_m === 'number' ? [`Path: ${metres(p.path_distance_m)}`] : []),
     ...(typeof p.ground_m === 'number' ? [`Ground: ${Math.round(p.ground_m)} m`] : []),
     `Data checked: ${(p.checked_km ?? 0).toFixed(1)} km`,
   ]

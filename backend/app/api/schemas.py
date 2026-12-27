@@ -40,6 +40,9 @@ class PointRequest(_ViewRequest):
 class AreaSearchRequest(_ViewRequest):
     search_area: dict  # GeoJSON Polygon (WGS84)
     grid_step_m: Annotated[float, Field(ge=5, le=1000)] = 50.0
+    skip_buildings_water: bool = True
+    skip_dense_forest: bool = False
+    max_path_distance_m: Annotated[float, Field(gt=0, le=1000)] | None = None
 
     @field_validator("search_area")
     @classmethod

@@ -25,6 +25,7 @@ __all__ = [
     "crop_dem_window",
     "fetch_obstacles",
     "build_dsm",
+    "forest_mask",
 ]
 
 FOREST_DEFAULT_HEIGHT = 30.0
@@ -163,3 +164,11 @@ def build_dsm(
     buildings = _rasterize_obstacles(buildings_gdf, transform, out_shape, crs, building_height)
     dsm = dem_array.astype(np.float32) + np.maximum(vegetation, buildings)
     return dsm, buildings > 0
+
+
+def forest_mask(forests_gdf: gpd.GeoDataFrame | None, transform, out_shape: tuple, crs) -> np.ndarray:
+    """Cells inside a forest, without scrub, single trees, tree rows and hedges."""
+    if forests_gdf is None or forests_gdf.empty or "kind" not in forests_gdf.columns:
+        return np.zeros(out_shape, dtype=bool)
+    forests = forests_gdf[forests_gdf["kind"] == "forest"]
+    return _rasterize_obstacles(forests, transform, out_shape, crs, FOREST_DEFAULT_HEIGHT) > 0

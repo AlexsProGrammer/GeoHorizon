@@ -6,12 +6,8 @@ file, not in the Celery result backend.
 
 from __future__ import annotations
 
-import logging
-import threading
-from contextlib import contextmanager
 from typing import Callable
 
-from celery.exceptions import SoftTimeLimitExceeded
 from pyproj import Transformer
 from shapely.geometry import Point, shape
 from shapely.ops import transform as shp_transform
@@ -19,55 +15,25 @@ from shapely.ops import transform as shp_transform
 from app.core import jobs, settings
 from app.core.db import SessionLocal
 from app.core.results import delete_result, write_result
+from app.engine.access import filter_positions, load_access
 from app.engine.area_search import SearchCancelled, sample_grid_points, score_points
-from app.engine.geo import DatasetError, OutsideDatasetError
+from app.engine.ranking import best_spots
 from app.engine.scoring import horizon_warnings
 from app.engine.sightlines import point_view
 from app.engine.terrain_model import TerrainModel, build_terrain_model
 from app.worker import celery_app
-
-log = logging.getLogger(__name__)
-
-
-@contextmanager
-def _heartbeat(job_id: str):
-    """Keep the job alive during steps that report no progress."""
-    done = threading.Event()
-
-    def beat():
-        while not done.wait(settings.JOB_HEARTBEAT_S):
-            try:
-                jobs.touch(job_id)
-            except Exception:
-                log.warning("Heartbeat of job %s failed", job_id, exc_info=True)
-
-    thread = threading.Thread(target=beat, daemon=True)
-    thread.start()
-    try:
-        yield
-    finally:
-        done.set()
-        thread.join()
+from app.worker.job_runner import run_job
 
 
 def _run(job_id: str, calculate: Callable[[str, dict], dict], params: dict) -> None:
-    """Run one job and record its outcome. Cancelled jobs never start."""
-    if not jobs.update(job_id, 0, "Starting"):
-        return
-    try:
-        with _heartbeat(job_id):
-            write_result(job_id, calculate(job_id, params))
-            if not jobs.finish(job_id):
-                delete_result(job_id)  # cancelled while the file was written
-    except SearchCancelled:
-        pass
-    except (DatasetError, OutsideDatasetError) as error:
-        jobs.fail(job_id, str(error))
-    except SoftTimeLimitExceeded:
-        jobs.fail(job_id, "The calculation took too long. Choose a smaller area or a larger grid step.")
-    except Exception:
-        log.exception("Job %s failed", job_id)
-        jobs.fail(job_id, "The calculation failed. See the worker log for details.")
+    """Calculate, save the result file and record the outcome."""
+
+    def work() -> None:
+        write_result(job_id, calculate(job_id, params))
+        if not jobs.finish(job_id):
+            delete_result(job_id)  # cancelled while the file was written
+
+    run_job(job_id, work)
 
 
 def _check_cancelled(job_id: str) -> None:
@@ -94,7 +60,17 @@ def _area_search(job_id: str, params: dict) -> dict:
     area = shape(params["search_area"])
     model = _load_terrain(job_id, params, area)
     to_dem = Transformer.from_crs("EPSG:4326", model.crs, always_xy=True)
-    points = sample_grid_points(shp_transform(to_dem.transform, area), params["grid_step_m"])
+    grid = sample_grid_points(shp_transform(to_dem.transform, area), params["grid_step_m"])
+    _check_cancelled(job_id)
+    jobs.update(job_id, 15, "Loading paths and water")
+    with SessionLocal() as session:
+        access = load_access(session, area, model.crs)
+    points, path_distance, skipped = filter_positions(
+        model, grid, access,
+        skip_buildings_water=params["skip_buildings_water"],
+        skip_dense_forest=params["skip_dense_forest"],
+        max_path_distance_m=params["max_path_distance_m"],
+    )
 
     def progress(done: int, total: int) -> None:
         jobs.update(job_id, 20 + 75 * done // total, f"Scoring positions ({done:,} of {total:,})")
@@ -107,15 +83,24 @@ def _area_search(job_id: str, params: dict) -> dict:
         is_cancelled=lambda: jobs.is_cancelled(job_id),
     )
 
+    for feature, distance in zip(features, path_distance.tolist()):
+        # NaN: no way within the search distance, or none imported.
+        feature["properties"]["path_distance_m"] = round(distance) if distance == distance else None
+
     checked = [f["properties"]["checked_km"] for f in features if f["properties"]["eye_m"] is not None]
-    warnings = list(model.warnings)
+    warnings = model.warnings + access.warnings
     if checked:
         warnings += horizon_warnings(min(checked), params["horizon_km"])
     jobs.update(job_id, 97, "Saving the result")
     return {
         "type": "FeatureCollection",
         "features": features,
-        "meta": {"settings": params, "count": len(features), "warnings": warnings},
+        # Indices into ``features``, for the two goals of the app.
+        "best": best_spots(features, points, params["grid_step_m"]),
+        "best_view": best_spots(features, points, params["grid_step_m"], by="view_distance_km"),
+        "meta": {
+            "settings": params, "count": len(features), "skipped": skipped, "warnings": warnings,
+        },
     }
 
 

@@ -9,7 +9,7 @@ from enum import StrEnum
 
 import redis
 
-from app.core.settings import JOB_STALE_S, JOB_TTL_S, REDIS_URL
+from app.core.settings import IMPORT_STALE_S, JOB_STALE_S, JOB_TTL_S, REDIS_URL
 
 
 class JobState(StrEnum):
@@ -80,8 +80,22 @@ def touch(job_id: str) -> bool:
     return _change(job_id, {}, only_state=JobState.RUNNING)
 
 
-def finish(job_id: str) -> bool:
-    return _change(job_id, {"state": JobState.SUCCESS, "progress": 100, "step": "Complete"})
+def finish(job_id: str, result: dict | None = None) -> bool:
+    """``result`` is a small summary kept in the record, not a result file."""
+    changes = {"state": JobState.SUCCESS, "progress": 100, "step": "Complete"}
+    if result is not None:
+        changes["result"] = result
+    return _change(job_id, changes)
+
+
+def remember_import(filename: str, job_id: str) -> None:
+    client.set(f"import:{filename}", job_id, ex=JOB_TTL_S)
+
+
+def import_job(filename: str) -> dict | None:
+    """The latest import job of a file in the import folder."""
+    job_id = client.get(f"import:{filename}")
+    return current(job_id) if job_id else None
 
 
 def fail(job_id: str, message: str) -> bool:
@@ -110,7 +124,7 @@ def current(job_id: str) -> dict | None:
     job = get(job_id)
     if job is None or job["state"] != JobState.RUNNING:
         return job
-    cutoff = time.time() - JOB_STALE_S
+    cutoff = time.time() - (IMPORT_STALE_S if job["kind"] == "import" else JOB_STALE_S)
     if job["updated_at"] >= cutoff:
         return job
     _change(

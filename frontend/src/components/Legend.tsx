@@ -1,5 +1,5 @@
 import { useMapStore } from '../store/useMapStore'
-import { QUALITY, QUALITY_KEYS, type QualityKey } from '../services/quality'
+import { GOAL_LABELS, QUALITY, QUALITY_KEYS, type QualityKey } from '../services/quality'
 
 const POINT_LABELS: Record<QualityKey, string> = {
   green: 'Visible / open horizon',
@@ -19,12 +19,13 @@ const SWATCH: Record<QualityKey, string> = {
 export default function Legend() {
   const searchMode = useMapStore((s) => s.searchMode)
   const visibility = useMapStore((s) => s.legendVisibility)
+  const goal = useMapStore((s) => s.goal)
   const toggle = useMapStore((s) => s.toggleQuality)
 
   return (
     <section className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
       <h2 className="mb-2 text-sm font-semibold text-zinc-700">
-        Legend: {searchMode === 'point' ? 'dots and horizon arc' : 'open directions'}
+        Legend: {searchMode === 'point' ? 'dots and horizon arc' : goal === 'far' ? 'view distance' : 'open directions'}
       </h2>
       <div className="flex flex-col gap-1.5">
         {QUALITY_KEYS.map((key) => (
@@ -42,7 +43,7 @@ export default function Legend() {
               />
             </span>
             <span className={visibility[key] ? '' : 'text-zinc-400'}>
-              {searchMode === 'point' ? POINT_LABELS[key] : QUALITY[key].label}
+              {searchMode === 'point' ? POINT_LABELS[key] : GOAL_LABELS[goal][key]}
             </span>
           </label>
         ))}

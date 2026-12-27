@@ -22,5 +22,7 @@ VIEWSHED_THREADS = int(os.getenv("VIEWSHED_THREADS", "4"))
 JOB_TTL_S = 24 * 3600
 JOB_STALE_S = 60.0  # a running job without an update for this long is dead
 JOB_HEARTBEAT_S = 5.0
+# Parsing OSM data can block the heartbeat thread for minutes.
+IMPORT_STALE_S = 900.0
 RESULT_MAX_AGE_DAYS = float(os.getenv("RESULT_MAX_AGE_DAYS", "7"))
 CLEANUP_INTERVAL_S = 3600.0

@@ -1,6 +1,6 @@
 # GeoHorizon: Local GIS Viewshed & Line-of-Sight Analyzer
 
-Version 0.3.2
+Version 0.4.0
 
 An offline-first, high-performance, and DSGVO-compliant web application for calculating highly accurate viewsheds. Originally designed to find the perfect sunset viewpoints by combining base elevation data (DEM) with environmental obstacles (trees, buildings).
 
@@ -14,6 +14,11 @@ To provide a self-hosted platform where users can calculate complex, long-range 
 * **Viewshed Engine (Part 3):** A localized COG extraction + DSM builder that overlays PostGIS obstacle geometries (buildings, forests) onto terrain, with a ray-based horizon engine for both analysis modes.
 * **Directional & Panoramic Viewsheds:** Instead of expensive 360° sweeps, set an Azimuth (e.g., 270° West) and Field of View (FOV) cone to calculate specific targets (like sunsets) up to 9x faster — or slide FOV to 360° for a full panoramic viewshed with a single click.
 * **Area Search (Best-Position Finder):** Draw a search area on the map (any polygon), set a grid step, and the engine scores every sampled position inside it by sky-visibility ratio. Every point runs a full viewshed, so you find the hilltop with the clearest western sunset view (or 360° panorama) — the DEM and DSM are built once and reused across all sampled points, visibility is computed in-memory (no disk I/O), the grid is parallelized across Celery workers, and the Grid Step slider shows a live estimate of the sampled point count <i>before</i> you run.
+* **Best Spots:** A ranked list of up to 10 positions, spread apart, with numbered markers, "Check this spot" for the full point analysis and GPX/GeoJSON export.
+* **Horizon Chart:** The skyline for every direction of the view, with the target altitude, blocked and unknown parts.
+* **Two Goals:** Rate positions by open sky or by how far you can see the landscape, without calculating again.
+* **Reachable Places:** Skip buildings, water and dense forest, and limit the distance to a path (access rights are not checked).
+* **Data Manager:** Import files, follow the progress and see on the map which forests and buildings the calculation uses.
 * **Color-Coded Results & Legend:** Point and area-search results are colored green (≥70% sky visibility), yellow (30–70%), or red (<30%), with a toggleable legend in the sidebar so you can isolate just the best spots.
 * **Long-Range Horizon Check:** An optional 100 km horizon ray-cast that catches distant mountains blocking the view even when the local radius looks clear. Long rays are cached per direction and reused across all sampled points, so the check stays fast.
 * **3D Terrain & Interactions:** MapLibre 3D terrain (terrain-RGB tiles generated from the DEM on demand) so hills and valleys render realistically, a clickable compass to reset north, a mouse-hover tooltip with coordinates/elevation/OSM labels, and a shared depth buffer that prevents overlay z-fighting when rotating.
@@ -26,7 +31,7 @@ To provide a self-hosted platform where users can calculate complex, long-range 
 * **Frontend:** React, Vite, MapLibre GL JS (native vector overlays draped on the 3D terrain).
 * **Backend:** Python, FastAPI, WebSockets.
 * **Processing Engine:** Celery, Redis, NumPy, Rasterio, WhiteboxTools, rio-cogeo, Pyrosm, GeoPandas.
-* **Database:** PostgreSQL with PostGIS extension (GeoAlchemy2 + Alembic migrations).
+* **Database:** PostgreSQL with PostGIS 3 extension (GeoAlchemy2 + Alembic migrations).
 * **Infrastructure:** Docker & Docker Compose (Monorepo).
 
 ## 📂 Monorepo Structure
@@ -142,7 +147,7 @@ ogr2ogr basemap.pmtiles input.mbtiles
 docker compose -f docker/docker-compose.yml up --build -d
 ```
 5. Access the UI at `http://localhost:3002` (frontend), API docs at `http://localhost:8000/docs`, and the database on `localhost:5436`. The API and database listen on localhost only.
-6. Drop your elevation (`.vrt` / `.tif`) and vector (`.pbf`) data into `/data/import/`, then trigger ingestion through the API (see below) or the UI to prime the database.
+6. Drop your elevation (`.vrt` / `.tif`) and vector (`.pbf`) data into `/data/import/`, then import it in the UI (a guide appears on first start; later under **Data** in the sidebar) or through the API (see below).
 
 > **Note:** The `db`, `redis`, `api`, and `worker` services all resolve each other by container name over the `horizon-net` bridge network. Only `db` (5436) and `api` (8000), both on localhost, and `frontend` (3002) are published to the host.
 
@@ -157,13 +162,13 @@ The frontend requires a local `.pmtiles` base map for offline/DSGVO-compliant re
 
 ## 🔄 Ingestion Pipeline
 
-The backend automatically watches `/data/import/` for new datasets. The flow is **Scan → Start → Status**:
+Files in `/data/import/` are imported on request. The flow is **Scan → Start → Status**:
 
 1. **Scan** lists every loadable file in `/data/import/` and classifies it as `raster` (`.tif`/`.vrt`) or `vector` (`.pbf`).
 2. **Start** dispatches the matching background Celery task:
    - **Raster** → a float32 Cloud Optimized GeoTIFF in `/data/processed/`, in a projected CRS with metres (rasters in degrees are reprojected to UTM). Missing cells are set to `-9999`: the declared nodata value, `-9999`, NaN and values below -500 m or above 9000 m. Exact zeros also count as missing when the file declares no nodata, more than 1% of its cells are 0 and the other ground starts above 10 m. The old file is replaced only after a successful import.
-   - **Vector** → buildings, forests, scrub, tree rows, hedges and single trees are written to PostGIS. Heights come from `height` or `building:levels` where OSM has them, plus fixed values for scrub (4 m), hedges (2 m), trees (12 m) and tree rows (15 m). Other heights stay unknown and use the request's defaults. Importing a file again replaces its earlier rows in one transaction.
-3. **Status** polls the task until it reaches `SUCCESS` or `FAILURE`.
+   - **Vector** → buildings, forests, scrub, tree rows, hedges and single trees are written to PostGIS, as are ways (paths, tracks and roads without motorways) and water, which are used to find reachable positions. Heights come from `height` or `building:levels` where OSM has them, plus fixed values for scrub (4 m), hedges (2 m), trees (12 m) and tree rows (15 m). Other heights stay unknown and use the request's defaults. Importing a file again replaces its earlier rows in one transaction.
+3. **Status** follows the import job until it reaches `SUCCESS` or `FAILURE`.
 
 Both tasks run asynchronously in the `worker` container, so large files never block the API.
 
@@ -174,12 +179,12 @@ Base URL: `http://localhost:8000`
 ### `GET /api/ingest/scan`
 Lists all supported files currently in `/data/import/`.
 
-**Response:**
+**Response:** `job` is the latest import of the file (kept for 24 hours), or `null`.
 ```json
 {
   "files": [
-    { "name": "elevation.tif", "type": "raster", "size": 4098239 },
-    { "name": "monaco.pbf",     "type": "vector", "size": 811223   }
+    { "name": "elevation.tif", "type": "raster", "size": 4098239, "job": null },
+    { "name": "monaco.pbf",    "type": "vector", "size": 811223,  "job": null }
   ]
 }
 ```
@@ -200,19 +205,20 @@ Optional fields for elevation files:
 **Response:** `{ "task_id": "8e3f…", "type": "vector" }`
 
 ### `GET /api/ingest/datasets`
-Lists the imported datasets with kind, role, CRS, cell size, coverage outline (GeoJSON) and statistics.
+Lists the imported datasets with kind, role, CRS, cell size, file size, import date, coverage outline (GeoJSON) and statistics.
 
 ### `GET /api/ingest/status/{task_id}`
-Returns the current state of a started task.
+Returns the job of an import; 404 for an unknown id. `POST /api/ingest/start` answers 409 while the
+same file is already being imported.
 
-**Response:** `{ "task_id": "8e3f…", "state": "SUCCESS", "result": { ... }, "error": null }`
+**Response:** `{ "task_id": "8e3f…", "state": "RUNNING", "progress": 40, "step": "Writing the optimised file", "result": null, "error": null }`
 
 | State | Meaning |
 |-------|---------|
-| `PENDING` | Queued, waiting for a worker |
-| `STARTED` | Currently being processed |
+| `QUEUED` | Waiting for a worker |
+| `RUNNING` | Currently being processed |
 | `SUCCESS` | Completed; `result` holds the output summary |
-| `FAILURE` | Failed; `error` holds the exception message |
+| `FAILURE` | Failed; `error` holds the reason |
 
 Interactive documentation (OpenAPI) is available at `/docs` and `/redoc`.
 
@@ -241,7 +247,9 @@ rejected with 422:
 ```
 
 A point adds `lat`, `lng` and `display_spacing_m`; an area adds `search_area` (GeoJSON polygon,
-WGS84) and `grid_step_m`. An area is limited to 40 × 40 km and 50,000 positions.
+WGS84) and `grid_step_m`, and optionally `skip_buildings_water` (default `true`),
+`skip_dense_forest` (default `false`) and `max_path_distance_m` (default `null`, at most 1000).
+An area is limited to 40 × 40 km and 50,000 positions.
 
 **Response (202):** `{ "task_id": "…", "warnings": [] }`
 
@@ -255,7 +263,9 @@ WGS84) and `grid_step_m`. An area is limited to 40 × 40 km and 50,000 positions
 | `WS /ws/progress/{task_id}` | The job record, then every change; closes with 1000 when final, 4404 if unknown |
 
 A point result has the type `PointView` (summary, horizon per azimuth, map dots). An area result is
-a GeoJSON `FeatureCollection` of scored positions. Both carry `meta` with the settings, count and
+a GeoJSON `FeatureCollection` of scored positions; `best` and `best_view` hold the indices of up to
+10 positions with the most open sky and the farthest view, at least `max(3 × grid step, 200 m)`
+apart, and `meta.skipped` counts the positions left out per reason. Both carry `meta` with the settings, count and
 warnings. Results are kept in `data/results/` for 7 days (job records for 24 hours).
 
 ### Map data
@@ -265,6 +275,7 @@ warnings. Results are kept in `data/results/` for 7 days (job records for 24 hou
 | `GET /api/viewshed/datasets` | Imported elevation datasets with their coverage |
 | `GET /api/viewshed/elevation?lng=&lat=&dataset=` | `{ "elevation": 576.67 }`, or `null` without data |
 | `GET /api/viewshed/terrain/{dataset}/{z}/{x}/{y}.png` | Terrain-RGB tile for the 3D terrain |
+| `GET /api/viewshed/obstacles/{z}/{x}/{y}.pbf` | Vector tile (zoom ≥ 12) with the layers `vegetation` and `buildings` |
 
 ## 📦 Configuration
 
@@ -296,6 +307,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full history. Highlights:
 
 - **0.1.11** — Area-search performance overhaul: a fast in-memory NumPy viewshed replaced per-point WhiteboxTools + disk I/O, the DSM and horizon profiles are built once and shared, grid points run in parallel across Celery workers, the cone-filter meshgrid is precomputed, and the grid-step slider shows a live point-count estimate. `python -m app.benchmark` validates the speedup and a CI workflow asserts >=4×.
 - **0.1.12** — Unified point & area modes (both return scored GeoJSON; point mode scores a circular area around the observer), a 360°/Directional view-direction toggle with discrete panoramic scoring, removed the fading/drifting Deck.gl green mask (all results are now native MapLibre layers glued to the 3D terrain), and fixed the area-search Celery task (chord-based merge, no more `result.get()` crash or premature DSM deletion).
+- **0.4.0** — Viewpoint features: ranked best spots, horizon chart, presets and filters, far view goal, reachable places, data manager, export and sharing.
 - **0.2.0** — Correct data import: missing elevation cells are marked, windows at the data edge are no longer shifted, OSM import is complete and repeatable with real heights, datasets and their coverage are recorded, and the database volume now persists.
 - **0.1.10** — Bug fixes: corrected the terrain-RGB encoding, made hover elevation read the absolute DEM height from the COG directly, busted stale terrain tiles, converted interactive overlays to native MapLibre vector layers, fixed map/hover lag (lazy Deck.gl overlay + skip hover queries while moving), and raised the 3D camera `maxPitch` to 85° so you can get a near-ground view without clipping.
 - **0.1.9** — 3D terrain (terrain-RGB tiles + MapLibre `setTerrain`), z-fighting fix via shared depth buffer, a clickable north-resetting compass, and a mouse-hover tooltip with coordinates, elevation, and OSM feature labels.

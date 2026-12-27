@@ -10,6 +10,7 @@ import math
 import os
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import rasterio
@@ -155,6 +156,7 @@ def import_elevation(
     crs: str | None = None,
     nodata: float | None = None,
     role: str | None = None,
+    on_progress: Callable[[int, str], None] = lambda progress, step: None,
 ) -> dict:
     """Write ``<name>_cog.tif`` and register it. The old file survives a failure.
 
@@ -168,6 +170,7 @@ def import_elevation(
 
     with tempfile.TemporaryDirectory(prefix=".import-", dir=out_dir) as tmp:
         clean, cog = Path(tmp) / "clean.tif", Path(tmp) / "cog.tif"
+        on_progress(5, "Reading elevation values")
 
         with rasterio.open(path) as src:
             source_crs = _source_crs(src, crs)
@@ -177,6 +180,7 @@ def import_elevation(
             zeros_missing = _zeros_are_filler(src, declared)
             _write_clean(src, source_crs, declared, zeros_missing, clean)
 
+        on_progress(40, "Writing the optimised file")
         with rasterio.open(clean) as src:
             if source_crs.is_geographic:
                 with WarpedVRT(
@@ -192,6 +196,7 @@ def import_elevation(
             cell = float(abs(src.transform.a))
             out_crs = CRS.from_user_input(src.crs)
         _check_metres(out_crs)
+        on_progress(85, "Measuring the coverage")
         coverage, valid_fraction = valid_outline(cog)
 
         role = role or ("detail" if cell < DETAIL_MAX_CELL_M else "far")

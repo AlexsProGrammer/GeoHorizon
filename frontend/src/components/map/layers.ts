@@ -2,7 +2,12 @@
 
 import maplibregl from 'maplibre-gl'
 import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon } from 'geojson'
-import { terrainTileUrl, type AnalysisResult } from '../../services/api'
+import {
+  obstacleTileUrl,
+  terrainTileUrl,
+  type AnalysisResult,
+  type ImportedDataset,
+} from '../../services/api'
 import {
   buildConePolygon,
   buildHorizonArcs,
@@ -13,10 +18,14 @@ import {
   ARC_CATEGORY,
   DOT_CATEGORY,
   SCORE_CATEGORY,
+  areaFilter,
   byQuality,
   colorByQuality,
+  goalCategory,
   visibilityFilter,
+  type Goal,
   type QualityVisibility,
+  type SpotFilters,
 } from '../../services/quality'
 
 export const LAYERS = { areaDots: 'gh-result', pointDots: 'gh-los', arcs: 'gh-horizon-arc' }
@@ -75,6 +84,8 @@ function addShape(map: maplibregl.Map, id: string, color: string, opacity: numbe
 }
 
 export function addOverlays(map: maplibregl.Map) {
+  addShape(map, 'gh-elevation-coverage', '#7c3aed', 0.08)
+  addShape(map, 'gh-obstacle-coverage', '#b45309', 0.08)
   map.addSource('gh-coverage', { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: 'gh-coverage', type: 'line', source: 'gh-coverage',
@@ -83,6 +94,11 @@ export function addOverlays(map: maplibregl.Map) {
   addShape(map, 'gh-cone', '#1e78ff', 0.18)
   addShape(map, 'gh-search', '#10b981', 0.14)
   addShape(map, 'gh-draft', '#f97316', 0.22)
+  map.addSource('gh-ray', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-ray', type: 'line', source: 'gh-ray',
+    paint: { 'line-color': '#18181b', 'line-width': 2 },
+  })
 
   map.addSource(LAYERS.pointDots, { type: 'geojson', data: EMPTY })
   map.addLayer({
@@ -170,17 +186,90 @@ export function setResult(map: maplibregl.Map, result: AnalysisResult | null) {
   )
 }
 
-export function setResultStyle(map: maplibregl.Map, visibility: QualityVisibility, outdated: boolean) {
-  map.setFilter(LAYERS.areaDots, visibilityFilter(SCORE_CATEGORY, visibility))
-  map.setFilter(LAYERS.pointDots, visibilityFilter(DOT_CATEGORY, visibility))
-  map.setFilter(LAYERS.arcs, visibilityFilter(ARC_CATEGORY, visibility))
+/** How the result is shown; changing this needs no new calculation. */
+export interface ResultStyle extends SpotFilters {
+  visibility: QualityVisibility
+  outdated: boolean
+  goal: Goal
+  radiusKm: number // the radius the result was calculated with
+}
 
-  const opacity = outdated ? OUTDATED_OPACITY : 1
+export function setResultStyle(map: maplibregl.Map, style: ResultStyle) {
+  const category = goalCategory(style.goal, style.radiusKm)
+  const paint = dotPaint(category, 6, 10, 14) as Record<string, unknown>
+  for (const [property, value] of Object.entries(paint)) {
+    map.setPaintProperty(LAYERS.areaDots, property, value)
+  }
+  map.setFilter(LAYERS.areaDots, areaFilter(category, style.visibility, style))
+  map.setFilter(LAYERS.pointDots, visibilityFilter(DOT_CATEGORY, style.visibility))
+  map.setFilter(LAYERS.arcs, visibilityFilter(ARC_CATEGORY, style.visibility))
+
+  const opacity = style.outdated ? OUTDATED_OPACITY : 1
   for (const id of [LAYERS.areaDots, LAYERS.pointDots]) {
     map.setPaintProperty(id, 'circle-opacity', opacity)
     map.setPaintProperty(id, 'circle-stroke-opacity', opacity)
   }
   map.setPaintProperty(LAYERS.arcs, 'line-opacity', opacity)
+}
+
+/** The line of the direction hovered in the horizon chart. */
+export function setRay(map: maplibregl.Map, line: [number, number][] | null) {
+  setData(map, 'gh-ray', line && {
+    type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line },
+  })
+}
+
+const OBSTACLE_LAYERS = [
+  { id: 'gh-obstacles-vegetation', sourceLayer: 'vegetation', color: '#15803d' },
+  { id: 'gh-obstacles-buildings', sourceLayer: 'buildings', color: '#9a3412' },
+]
+
+function coverageOf(datasets: ImportedDataset[], kind: ImportedDataset['kind']): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: datasets
+      .filter((d) => d.kind === kind)
+      .map((d) => ({ type: 'Feature', properties: {}, geometry: d.coverage })),
+  }
+}
+
+export function setDataLayers(
+  map: maplibregl.Map,
+  datasets: ImportedDataset[],
+  show: { showElevation: boolean; showObstacleCoverage: boolean; showObstacles: boolean },
+) {
+  setData(map, 'gh-elevation-coverage', show.showElevation ? coverageOf(datasets, 'elevation') : null)
+  setData(
+    map,
+    'gh-obstacle-coverage',
+    show.showObstacleCoverage ? coverageOf(datasets, 'obstacles') : null,
+  )
+
+  // A new import changes the version, so that cached tiles are not shown.
+  const version = datasets
+    .filter((d) => d.kind === 'obstacles')
+    .map((d) => d.imported_at)
+    .sort()
+    .pop() ?? ''
+  const source = `gh-obstacles-${version}`
+  const present = map.getLayer(OBSTACLE_LAYERS[0].id)
+  if (present && (!show.showObstacles || present.source !== source)) {
+    const old = present.source
+    OBSTACLE_LAYERS.forEach((layer) => map.removeLayer(layer.id))
+    map.removeSource(old)
+  }
+  if (!show.showObstacles || map.getSource(source)) return
+  map.addSource(source, { type: 'vector', tiles: [obstacleTileUrl(version)], minzoom: 12, maxzoom: 15 })
+  for (const layer of OBSTACLE_LAYERS) {
+    map.addLayer(
+      {
+        id: layer.id, type: 'fill', source, 'source-layer': layer.sourceLayer, minzoom: 12,
+        paint: { 'fill-color': layer.color, 'fill-opacity': 0.45 },
+      },
+      // Below the results.
+      LAYERS.pointDots,
+    )
+  }
 }
 
 export function setCoverage(map: maplibregl.Map, coverage: Polygon | MultiPolygon | null) {

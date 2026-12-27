@@ -35,6 +35,9 @@ export interface PointRequest extends ViewRequest {
 export interface AreaSearchRequest extends ViewRequest {
   search_area: Polygon
   grid_step_m: number
+  skip_buildings_water: boolean
+  skip_dense_forest: boolean
+  max_path_distance_m: number | null
 }
 
 export interface Warning {
@@ -51,6 +54,9 @@ export interface ViewSummary {
   worst_azimuth: number | null
   checked_km: number
   view_distance_km: number
+  largest_blocked_deg: number | null
+  /** Area results only; ``null`` beyond 1 km or without path data. */
+  path_distance_m?: number | null
   ground_m: number | null
   eye_m: number | null
 }
@@ -73,7 +79,15 @@ export interface DotProperties {
 }
 
 export interface AreaResult extends FeatureCollection<Point, ViewSummary> {
-  meta: { settings: AreaSearchRequest; count: number; warnings: Warning[] }
+  /** Indices of the best features, for the two goals. */
+  best: number[]
+  best_view: number[]
+  meta: {
+    settings: AreaSearchRequest
+    count: number
+    skipped: Record<string, number>
+    warnings: Warning[]
+  }
 }
 
 export interface PointView {
@@ -93,7 +107,7 @@ export type JobState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE' | 'CANCELLED
 
 export interface JobRecord {
   id: string
-  kind: 'point' | 'area'
+  kind: 'point' | 'area' | 'import'
   state: JobState
   progress: number
   step: string
@@ -171,3 +185,41 @@ export const fetchElevation = (lng: number, lat: number, dataset: string) =>
 
 export const terrainTileUrl = (dataset: string) =>
   `${API_BASE}/viewshed/terrain/${encodeURIComponent(dataset)}/{z}/{x}/{y}.png`
+
+// ---- Data manager ----------------------------------------------------------
+
+export interface ImportFile {
+  name: string
+  type: 'raster' | 'vector'
+  size: number
+  job: JobRecord | null // the latest import of this file
+}
+
+export interface ImportOptions {
+  filename: string
+  crs?: string
+  role?: 'detail' | 'far'
+}
+
+export interface ImportedDataset {
+  filename: string
+  kind: 'elevation' | 'obstacles'
+  role: string | null
+  cell_size_m: number | null
+  size_bytes: number | null
+  coverage: Polygon | MultiPolygon
+  stats: { counts?: Record<string, number> } | null
+  imported_at: string
+}
+
+export const scanImports = () => request<{ files: ImportFile[] }>('/ingest/scan')
+
+export const startImport = (options: ImportOptions) =>
+  post<{ task_id: string }>('/ingest/start', options)
+
+export const fetchImportedDatasets = () =>
+  request<{ datasets: ImportedDataset[] }>('/ingest/datasets')
+
+/** Absolute, because MapLibre loads vector tiles in a worker. */
+export const obstacleTileUrl = (version: string) =>
+  `${location.origin}${API_BASE}/viewshed/obstacles/{z}/{x}/{y}.pbf?v=${encodeURIComponent(version)}`

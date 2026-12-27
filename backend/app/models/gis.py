@@ -32,6 +32,29 @@ class Forest(_OsmObstacle, Base):
     kind: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+class _OsmFeature:
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_file: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    osm_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    osm_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class Way(_OsmFeature, Base):
+    """Paths, tracks and roads without motorways; ``road_class`` is path, track or road."""
+
+    __tablename__ = "ways"
+
+    road_class: Mapped[str | None] = mapped_column(String, nullable=True)
+    geom = mapped_column(Geometry("MULTILINESTRING", srid=4326, spatial_index=True))
+
+
+class Water(_OsmFeature, Base):
+    __tablename__ = "water"
+
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=True))
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 

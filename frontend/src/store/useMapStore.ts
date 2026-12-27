@@ -18,7 +18,8 @@ import {
 import { estimateGridPointCount, pointInCoverage } from '../services/geometry'
 import { FINAL_STATES } from '../services/jobTracker'
 import { areaLimitError, buildRequest, type Settings } from '../services/request'
-import type { QualityKey, QualityVisibility } from '../services/quality'
+import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
+import type { SharedView } from '../services/share'
 
 export type SearchMode = 'point' | 'area'
 
@@ -54,7 +55,15 @@ const NO_JOB: JobSlice = {
   warnings: [],
 }
 
-export interface MapState extends Settings, JobSlice {
+interface ModeResult {
+  result: AnalysisResult | null
+  resultKey: string | null
+}
+
+/** Settings that only change what is shown, never the request. */
+type ViewSettings = SpotFilters & { goal: Goal; terrainExaggeration: number }
+
+export interface MapState extends Settings, JobSlice, ViewSettings {
   observer: [number, number] | null // lng, lat
   searchMode: SearchMode
   searchPolygon: Feature<Polygon> | null
@@ -62,18 +71,24 @@ export interface MapState extends Settings, JobSlice {
   estimatedPointCount: number
 
   datasets: DatasetInfo[]
+  datasetsLoaded: boolean // true once the server has answered
   dataset: string | null
   limits: ServerLimits
 
   result: AnalysisResult | null
   resultKey: string | null // the request that produced the result
   legendVisibility: QualityVisibility
-  terrainExaggeration: number
+  /** The results of the other mode, kept while it is not shown. */
+  stash: Partial<Record<SearchMode, ModeResult>>
+
+  highlight: number | null // feature index of the hovered spot
+  focus: { center: [number, number] } | null // where the map should fly to
+  chartAzimuth: number | null // direction hovered in the horizon chart
 
   notice: string | null
   hover: HoverInfo | null
 
-  set: (settings: Partial<Settings & { terrainExaggeration: number }>) => void
+  set: (settings: Partial<Settings & ViewSettings>) => void
   setSearchMode: (mode: SearchMode) => void
   setDataset: (filename: string) => void
   /** Returns false, with a notice, for a position without elevation data. */
@@ -81,6 +96,12 @@ export interface MapState extends Settings, JobSlice {
   addDraftVertex: (vertex: [number, number]) => void
   finishArea: () => void
   clearArea: () => void
+  /** Calculate a spot of the area result as a single point. */
+  checkSpot: (lng: number, lat: number) => Promise<void>
+  openView: (view: Partial<SharedView>) => void
+  setHighlight: (index: number | null) => void
+  focusOn: (center: [number, number]) => void
+  setChartAzimuth: (azimuth: number | null) => void
   toggleQuality: (key: QualityKey) => void
   showNotice: (message: string | null) => void
   setHover: (hover: HoverInfo | null) => void
@@ -139,6 +160,12 @@ export const useMapStore = create<MapState>((set, get) => {
     buildingHeight: 15,
     displaySpacingM: 50,
     gridStepM: 50,
+    skipBuildingsWater: true,
+    skipDenseForest: false,
+    maxPathDistanceM: null,
+    goal: 'sky',
+    minScore: null,
+    maxBlockedDeg: null,
 
     searchMode: 'point',
     searchPolygon: null,
@@ -146,6 +173,7 @@ export const useMapStore = create<MapState>((set, get) => {
     estimatedPointCount: 0,
 
     datasets: [],
+    datasetsLoaded: false,
     dataset: null,
     limits: { max_area_points: 50_000, max_area_side_m: 40_000 },
 
@@ -153,6 +181,10 @@ export const useMapStore = create<MapState>((set, get) => {
     resultKey: null,
     legendVisibility: { green: true, yellow: true, red: true, grey: true },
     terrainExaggeration: 1,
+    stash: {},
+    highlight: null,
+    focus: null,
+    chartAzimuth: null,
 
     notice: null,
     hover: null,
@@ -167,18 +199,41 @@ export const useMapStore = create<MapState>((set, get) => {
       })),
 
     setSearchMode: (searchMode) => {
-      if (searchMode === get().searchMode) return
+      const { searchMode: previous, result, resultKey, stash } = get()
+      if (searchMode === previous) return
       abandonJob()
       set({
         searchMode,
-        searchPolygon: null,
+        stash: { ...stash, [previous]: { result, resultKey } },
+        result: stash[searchMode]?.result ?? null,
+        resultKey: stash[searchMode]?.resultKey ?? null,
         draftVertices: [],
-        estimatedPointCount: 0,
-        result: null,
-        resultKey: null,
         notice: null,
+        highlight: null,
+        chartAzimuth: null,
       })
     },
+
+    checkSpot: async (lng, lat) => {
+      get().setSearchMode('point')
+      set({ observer: [lng, lat], focus: { center: [lng, lat] } })
+      await get().calculate()
+    },
+
+    openView: ({ searchMode, vertices, dataset, observer, ...settings }) => {
+      if (searchMode) get().setSearchMode(searchMode)
+      get().set(settings)
+      if (dataset) set({ dataset })
+      if (observer) set({ observer, focus: { center: observer } })
+      if (vertices) {
+        set({ searchPolygon: null, draftVertices: vertices })
+        get().finishArea()
+      }
+    },
+
+    setHighlight: (highlight) => set({ highlight }),
+    focusOn: (center) => set({ focus: { center } }),
+    setChartAzimuth: (chartAzimuth) => set({ chartAzimuth }),
 
     setDataset: (dataset) => set({ dataset }),
 
@@ -237,7 +292,10 @@ export const useMapStore = create<MapState>((set, get) => {
       if (!request || !canCalculate(state)) return
       const current = ++submission
       pendingKey = JSON.stringify(request)
-      set({ ...NO_JOB, jobState: 'QUEUED', step: 'Sending…', result: null, resultKey: null })
+      set({
+        ...NO_JOB, jobState: 'QUEUED', step: 'Sending…', result: null, resultKey: null,
+        highlight: null, chartAzimuth: null,
+      })
       try {
         const submitted =
           state.searchMode === 'area'
@@ -310,6 +368,9 @@ export const useMapStore = create<MapState>((set, get) => {
         estimatedPointCount: 0,
         result: null,
         resultKey: null,
+        stash: {},
+        highlight: null,
+        chartAzimuth: null,
         notice: null,
       })
     },
@@ -319,6 +380,7 @@ export const useMapStore = create<MapState>((set, get) => {
         const { datasets, limits } = await fetchDatasets()
         set((state) => ({
           datasets,
+          datasetsLoaded: true,
           limits: limits ?? state.limits,
           dataset: datasets.some((d) => d.filename === state.dataset)
             ? state.dataset

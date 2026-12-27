@@ -1,18 +1,31 @@
 import { useEffect, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
+import { useDataStore } from '../store/useDataStore'
 import { isOutdated, useMapStore } from '../store/useMapStore'
+import { destinationPoint, pointInCoverage } from '../services/geometry'
 import Compass from './Compass'
 import HoverTooltip from './HoverTooltip'
-import { previewCentre, setCone, setCoverage, setResult, setResultStyle, setTerrain } from './map/layers'
+import {
+  previewCentre,
+  setCone,
+  setCoverage,
+  setDataLayers,
+  setRay,
+  setResult,
+  setResultStyle,
+  setTerrain,
+} from './map/layers'
 import { useAreaDrawing } from './map/useAreaDrawing'
 import { useHover } from './map/useHover'
 import { useMap } from './map/useMap'
+import { useRotateHandle, useSpotMarkers } from './map/useViewMarkers'
 
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null)
   const map = useMap(containerRef)
   useAreaDrawing(map)
   useHover(map)
+  useSpotMarkers(map)
 
   const searchMode = useMapStore((s) => s.searchMode)
   const observer = useMapStore((s) => s.observer)
@@ -36,6 +49,8 @@ export default function MapView() {
     setCone(map, centre, radiusKm, azimuth, fov)
   }, [map, searchMode, observer, searchPolygon, draftVertices, radiusKm, azimuth, fov])
 
+  useRotateHandle(map, previewCentre(searchMode, observer, searchPolygon, draftVertices))
+
   useEffect(() => {
     if (!map || searchMode !== 'point' || !observer) return
     const marker = new maplibregl.Marker({ color: '#1e78ff' }).setLngLat(observer).addTo(map)
@@ -46,16 +61,64 @@ export default function MapView() {
     if (map) setResult(map, result)
   }, [map, result])
 
+  const goal = useMapStore((s) => s.goal)
+  const minScore = useMapStore((s) => s.minScore)
+  const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)
+  const resultRadiusKm = result?.meta.settings.radius_km ?? radiusKm
   useEffect(() => {
-    if (map) setResultStyle(map, legendVisibility, outdated)
-  }, [map, legendVisibility, outdated])
+    if (!map) return
+    setResultStyle(map, {
+      visibility: legendVisibility, outdated, goal, radiusKm: resultRadiusKm,
+      minScore, maxBlockedDeg,
+    })
+  }, [map, legendVisibility, outdated, goal, resultRadiusKm, minScore, maxBlockedDeg])
+
+  const chartAzimuth = useMapStore((s) => s.chartAzimuth)
+  useEffect(() => {
+    if (!map) return
+    const point = result?.type === 'PointView' ? result : null
+    const entry = point?.horizon.find((h) => h.azimuth === chartAzimuth)
+    if (!point || !entry) return setRay(map, null)
+    const [lng, lat] = point.observer
+    // As far as the point that limits the view in this direction.
+    const km = entry.blocker_km || point.meta.settings.radius_km
+    setRay(map, [point.observer, destinationPoint(lng, lat, km * 1000, entry.azimuth)])
+  }, [map, result, chartAzimuth])
+
+  const imported = useDataStore((s) => s.imported)
+  const showElevation = useDataStore((s) => s.showElevation)
+  const showObstacleCoverage = useDataStore((s) => s.showObstacleCoverage)
+  const showObstacles = useDataStore((s) => s.showObstacles)
+  useEffect(() => {
+    if (map) setDataLayers(map, imported, { showElevation, showObstacleCoverage, showObstacles })
+  }, [map, imported, showElevation, showObstacleCoverage, showObstacles])
 
   const coverage = datasets.find((d) => d.filename === dataset)
   useEffect(() => {
-    if (!map) return
-    setCoverage(map, coverage?.coverage ?? null)
-    if (coverage) map.fitBounds(coverage.bounds, { padding: 24, duration: 0 })
+    if (map) setCoverage(map, coverage?.coverage ?? null)
   }, [map, coverage])
+
+  // Only when another dataset is chosen, not each time the list is reloaded.
+  const coverageName = coverage?.filename
+  useEffect(() => {
+    if (!map || !coverage) return
+    // A position or area that is already set, for example from a link, stays in view.
+    const { searchMode, observer, searchPolygon } = useMapStore.getState()
+    if (searchMode === 'point' && observer && pointInCoverage(...observer, coverage.coverage)) {
+      map.jumpTo({ center: observer, zoom: 13 })
+    } else if (searchMode === 'area' && searchPolygon) {
+      const ring = searchPolygon.geometry.coordinates[0] as [number, number][]
+      const bounds = ring.reduce((b, v) => b.extend(v), new maplibregl.LngLatBounds(ring[0], ring[0]))
+      map.fitBounds(bounds, { padding: 48, duration: 0 })
+    } else {
+      map.fitBounds(coverage.bounds, { padding: 24, duration: 0 })
+    }
+  }, [map, coverageName])
+
+  const focus = useMapStore((s) => s.focus)
+  useEffect(() => {
+    if (map && focus) map.flyTo({ center: focus.center, zoom: Math.max(14, map.getZoom()) })
+  }, [map, focus])
 
   useEffect(() => {
     if (map) setTerrain(map, dataset, exaggeration)

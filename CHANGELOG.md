@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.4.0] - Unreleased
+Viewpoint features (audit plan 06): from an area search to "where should I go, and what will I see
+there?".
+
+**Upgrading:**
+- Rebuild the images (`docker compose -f docker/docker-compose.yml up --build`). A database
+  migration adds the `ways` and `water` tables when the API starts.
+- **Import your `.pbf` files again** (sidebar → Data). Without this there are no paths and no water,
+  and area searches warn about it.
+
+### Added
+- **Best spots:** up to 10 ranked positions below the map, numbered on the map, with "Check this
+  spot", "Back to results" and "Open in maps". The area result has `best` and `best_view`.
+- **Horizon chart** in point mode, with a text summary for screen readers. Hovering it draws that
+  direction on the map.
+- **Goal** "Sky / horizon" or "Far landscape", switched without a new calculation.
+- **Target and direction input:** number fields for all sliders, compass buttons, a handle on the map
+  to turn the view, and presets (sunset, low planet, stargazing, far view).
+- **Filters:** minimum open share, and no blocked section wider than a chosen angle. Results have
+  `largest_blocked_deg`.
+- **Reachable places** for area searches: `skip_buildings_water`, `skip_dense_forest` and
+  `max_path_distance_m`; results have `path_distance_m` and `meta.skipped`.
+- **Data manager:** import files and follow the progress, see the imported datasets, and show
+  elevation coverage, obstacle coverage and the forests and buildings used in the calculation
+  (`GET /viewshed/obstacles/{z}/{x}/{y}.pbf`). A guide appears while there is no elevation data.
+- **Save and share:** GPX and GeoJSON export, "Copy link" and favourites stored in the browser.
+- Frontend dev dependency `xmllint-wasm`, to test the GPX export against its schema.
+
+### Changed
+- Area searches skip positions on buildings and water by default, so they return fewer positions
+  than before.
+- Switching between point and area mode keeps both results and the search area.
+- **API (breaking):** imports are jobs. `GET /ingest/status/{id}` returns `state` (`QUEUED`,
+  `RUNNING`, `SUCCESS`, `FAILURE`), `progress`, `step`, `result` and `error`, and 404 for unknown
+  ids. `GET /ingest/scan` lists each file's latest job. `POST /ingest/start` answers 409 while the
+  same file is being imported.
+- `GET /ingest/datasets` includes `size_bytes`.
+
 ## [0.3.2] - Unreleased
 Frontend correctness (audit plan 05). The frontend now works with the API of 0.3.1, so plans 03–05
 are complete and can be released together. This replaces the "Do not release yet" notes below.

@@ -35,6 +35,29 @@ def score_azimuths(angle_deg, checked_m, target_altitude_deg: float, horizon_m: 
     return {"score": score, "known_fraction": round(known_fraction, 4), "status": status}
 
 
+def largest_blocked_deg(azimuths, status) -> float:
+    """Width of the widest run of blocked directions, in degrees.
+
+    ``azimuths`` are evenly spaced and clockwise. On a full circle a run
+    continues across north.
+    """
+    blocked = np.asarray(status) == "blocked"
+    if blocked.size < 2:
+        return 0.0
+    step = float((azimuths[1] - azimuths[0]) % 360.0)
+    full_circle = blocked.size * step >= 360.0 - 1e-6
+    # The rays of a directional view include both edges.
+    width = 360.0 if full_circle else (blocked.size - 1) * step
+    if blocked.all():
+        return round(width, 2)
+    if full_circle:
+        # Start at an open direction, so that no run is split in two.
+        blocked = np.roll(blocked, -int(np.argmin(blocked)))
+    edges = np.diff(np.concatenate(([0], blocked.astype(np.int8), [0])))
+    runs = np.flatnonzero(edges == -1) - np.flatnonzero(edges == 1)
+    return round(min(float(runs.max(initial=0)) * step, width), 2)
+
+
 def summarize(azimuths, result, target_altitude_deg: float, horizon_m: float,
               scored: dict | None = None) -> dict:
     """The result fields of one position, without its ground and eye height.
@@ -53,6 +76,7 @@ def summarize(azimuths, result, target_altitude_deg: float, horizon_m: float,
         "worst_azimuth": None,
         "checked_km": round(float(result.checked_m.min()) / 1000.0, 2),
         "view_distance_km": round(float(result.view_m.mean()) / 1000.0, 2),
+        "largest_blocked_deg": largest_blocked_deg(azimuths, scored["status"]),
     }
     if not np.all(np.isnan(result.angle_deg)):
         worst = int(np.nanargmax(result.angle_deg))

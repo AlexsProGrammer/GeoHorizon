@@ -16,11 +16,11 @@ jobs:
 
       - name: Run backend unit tests
         # Fast unit tests. The `external` marker covers the WhiteboxTools
-        # cross-checks (which download the binary on first use) and is run
-        # alongside the benchmark below inside the same CI job to reuse it.
+        # cross-checks, which download the binary on first use. `realdata` tests
+        # need the local DEM, which is not in the repository.
         run: >
           docker run --rm geohorizon-backend
-          pytest -m "not external" -q
+          pytest -m "not external and not realdata" -q
 
       - name: Benchmark area search (NumPy vs WhiteboxTools)
         # The performance plan asserts >= 4x speedup for an area search after

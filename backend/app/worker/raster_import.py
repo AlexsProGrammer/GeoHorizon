@@ -6,6 +6,7 @@ set to -9999. Data is processed in blocks, so large files fit in memory.
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -52,6 +53,14 @@ def _check_metres(crs: CRS) -> None:
     unit = crs.axis_info[0].unit_name
     if unit not in ("metre", "meter"):
         raise ValueError(f"The coordinate system uses '{unit}', not metres.")
+
+
+def _check_grid(transform: Affine) -> None:
+    """The ray kernels need north-up rasters with square cells."""
+    if transform.b or transform.d or transform.e >= 0:
+        raise ValueError("The raster is rotated or not north-up.")
+    if not math.isclose(transform.a, -transform.e, rel_tol=1e-6):
+        raise ValueError(f"The cells are not square: {transform.a} x {-transform.e} m.")
 
 
 def _missing(data: np.ndarray, declared: list[float]) -> np.ndarray:
@@ -179,6 +188,7 @@ def import_elevation(
                 _translate(src, cog)
 
         with rasterio.open(cog) as src:
+            _check_grid(src.transform)
             cell = float(abs(src.transform.a))
             out_crs = CRS.from_user_input(src.crs)
         _check_metres(out_crs)

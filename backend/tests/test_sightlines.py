@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from app.engine.sightlines import cast_sightlines
+from app.engine.legacy_sightlines import cast_sightlines
 
 
 def _make_result(dem: np.ndarray, *, observer: tuple[float, float], radius_m: float = 80.0):

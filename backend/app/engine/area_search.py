@@ -1,0 +1,133 @@
+"""Score many observer positions inside a search area."""
+
+from __future__ import annotations
+
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable, Mapping
+
+import numpy as np
+import shapely
+
+from app.engine.horizon import (
+    convergences,
+    empty_result,
+    ground_height,
+    to_wgs84,
+    trace_into,
+    view_azimuths,
+)
+from app.engine.scoring import summarize
+from app.engine.terrain_model import TerrainModel
+
+__all__ = ["SearchCancelled", "sample_grid_points", "score_points"]
+
+CHUNK = 128
+# A position without elevation data.
+NO_DATA = {
+    "score": None, "known_fraction": 0.0, "mean_horizon_deg": None,
+    "worst_horizon_deg": None, "worst_azimuth": None, "checked_km": 0.0,
+    "view_distance_km": 0.0, "ground_m": None, "eye_m": None,
+}
+
+
+class SearchCancelled(Exception):
+    pass
+
+
+def sample_grid_points(search_area, grid_step_m: float) -> list[tuple]:
+    """Generate a regular grid of (x, y) points inside the search polygon.
+
+    ``search_area`` must already be in the DEM's projected CRS. Points are
+    spaced ``grid_step_m`` apart and only kept when inside the polygon.
+    """
+    minx, miny, maxx, maxy = search_area.bounds
+    if grid_step_m <= 0:
+        return []
+    xs = np.arange(minx, maxx + grid_step_m * 1e-9, grid_step_m)
+    ys = np.arange(miny, maxy + grid_step_m * 1e-9, grid_step_m)
+    if xs.size == 0 or ys.size == 0:
+        return []
+    # Column-major so the ordering matches the previous x-outer/y-inner loop.
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    gx = gx.ravel()
+    gy = gy.ravel()
+    inside = shapely.contains_xy(search_area, gx, gy)
+    return list(zip(gx[inside].tolist(), gy[inside].tolist()))
+
+
+def score_points(
+    model: TerrainModel,
+    points: list[tuple],
+    params: Mapping,
+    *,
+    threads: int | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> list[dict]:
+    """One GeoJSON point feature per ``(x, y)`` in the model CRS, in the same order.
+
+    ``params`` holds the request fields. ``on_progress(done, total)`` runs in the
+    calling thread; ``is_cancelled`` must be safe to call from any thread.
+    """
+    if not points:
+        return []
+    total = len(points)
+    azimuths = view_azimuths(params["azimuth"], params["fov"])
+    target = params["target_altitude_deg"]
+    horizon_m = params["horizon_km"] * 1000.0
+    view_m = params["radius_km"] * 1000.0
+    observer_height = params["observer_height"]
+
+    xy = np.asarray(points, dtype=float)
+    lng, lat = to_wgs84(model.crs, xy[:, 0], xy[:, 1])
+    convergence = convergences(model.crs, lng, lat)
+
+    features: list[dict | None] = [None] * total
+    stop = threading.Event()
+
+    def score_chunk(start: int) -> int:
+        if stop.is_set() or (is_cancelled is not None and is_cancelled()):
+            stop.set()
+            return 0
+        end = min(start + CHUNK, total)
+        out = empty_result(azimuths.size)
+        for i in range(start, end):
+            x, y = xy[i]
+            ground = ground_height(model.terrain, x, y)
+            if np.isnan(ground):
+                properties = dict(NO_DATA)
+            else:
+                eye = ground + observer_height
+                trace_into(model, x, y, eye, np.radians(azimuths - convergence[i]),
+                           horizon_m, view_m, out)
+                properties = summarize(azimuths, out, target, horizon_m)
+                properties["ground_m"] = round(ground, 1)
+                properties["eye_m"] = round(eye, 1)
+            features[i] = {
+                "type": "Feature",
+                "properties": properties,
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [round(float(lng[i]), 6), round(float(lat[i]), 6)],
+                },
+            }
+        return end - start
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=threads or os.cpu_count() or 1) as pool:
+        futures = [pool.submit(score_chunk, start) for start in range(0, total, CHUNK)]
+        try:
+            for future in as_completed(futures):
+                done += future.result()
+                if stop.is_set():
+                    break
+                if on_progress is not None:
+                    on_progress(done, total)
+        finally:
+            stop.set()
+
+    if done < total:
+        raise SearchCancelled()
+    return features

@@ -101,7 +101,7 @@ def run_viewshed_pipeline(
 
     _emit("COMPUTING_VIEWSHED", 60, "Computing line of sight")
     # Mirrors the area-search engine choice; numpy avoids a WhiteboxTools subprocess.
-    from app.engine.area_search import resolve_engine
+    from app.engine.legacy_area_search import resolve_engine
 
     if resolve_engine() == "whitebox":
         visibility = calculate_viewshed(

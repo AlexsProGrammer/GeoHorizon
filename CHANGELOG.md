@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.0] - Unreleased
+New horizon engine (audit plan 03). **Do not release yet:** 0.3.0 also needs plans 04 (API and
+jobs) and 05 (frontend). Until then the app still calculates with the old engine.
+
+### Added
+- One ray-based engine for both modes: observer on bare terrain, obstacles from the surface model,
+  true north, Earth curvature and refraction, up to the full horizon distance.
+- Near (full resolution) and far (50 m) elevation grids. Datasets with the role `far` extend the
+  horizon.
+- Score as the share of directions open below the target altitude, with `unknown` where the
+  elevation data ends too early, and a `HORIZON_DATA_LIMITED` warning.
+- Threaded area scoring with progress and cancellation.
+- Point result with the horizon per azimuth and map dots thinned to the chosen spacing.
+- The Celery worker compiles the Numba kernels at start (`NUMBA_CACHE_DIR` in the backend image;
+  rebuild it).
+
+### Changed
+- Elevation import rejects rasters that are rotated, not north-up or without square cells.
+- The old area search and sightlines moved to `legacy_area_search.py` and `legacy_sightlines.py`
+  until the worker switches over.
+
 ## [0.2.0] - 2026-12-27
 Correct data import and coverage (audit plan 02).
 

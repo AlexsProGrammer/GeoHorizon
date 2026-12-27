@@ -1,4 +1,4 @@
-"""Ray-based sightline analysis for point-mode visibility.
+"""Old point-mode sightlines, used by the worker until audit plan 04.
 
 The point mode rework uses a ray-casting LOS engine instead of the full area
 search grid. It samples the DSM along a set of rays from the observer, checks

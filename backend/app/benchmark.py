@@ -33,8 +33,8 @@ from pyproj import Transformer
 from rasterio.crs import CRS
 from rasterio.transform import from_origin
 
-import app.engine.area_search as area_search
-from app.engine.area_search import run_area_search
+import app.engine.legacy_area_search as area_search
+from app.engine.legacy_area_search import run_area_search
 
 CRS_25832 = CRS.from_epsg(25832)
 PIXEL_SIZE = 10.0

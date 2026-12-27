@@ -14,7 +14,7 @@ from pyproj import CRS, Transformer
 from rasterio.transform import Affine
 
 from app.core.db import SessionLocal
-from app.engine.area_search import (
+from app.engine.legacy_area_search import (
     prepare_area_search,
     process_points_batch,
     resolve_engine,
@@ -23,7 +23,7 @@ from app.engine.dsm_builder import build_dsm, crop_dem_window, fetch_obstacles, 
 from app.engine.geo import OutsideDatasetError, rowcol
 from app.engine.overlay import visibility_overlay_png
 from app.engine.pipeline import run_viewshed_pipeline
-from app.engine.sightlines import cast_sightlines
+from app.engine.legacy_sightlines import cast_sightlines
 from app.engine.viewshed import OBSERVER_HEIGHT_DEFAULT
 from app.worker import celery_app
 

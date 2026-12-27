@@ -1,4 +1,4 @@
-"""Multi-point area search engine.
+"""Old multi-point area search, used by the worker until audit plan 04.
 
 Finds the best viewing positions inside a search area (circle or polygon).
 The DEM window and DSM are built ONCE for the whole area (``prepare_area_search``),
@@ -25,6 +25,7 @@ from shapely.geometry import box
 from shapely.geometry import shape as shape_from_geojson
 from shapely.ops import transform as shp_transform
 
+from app.engine.area_search import sample_grid_points
 from app.engine.cone_filter import create_directional_mask
 from app.engine.dsm_builder import (
     build_dsm,
@@ -75,27 +76,6 @@ def _to_epsg4326(polygon, src_crs):
     """Transform a projected polygon back into WGS84."""
     transformer = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
     return shp_transform(transformer.transform, polygon)
-
-
-def sample_grid_points(search_area, grid_step_m: float) -> list[tuple]:
-    """Generate a regular grid of (x, y) points inside the search polygon.
-
-    ``search_area`` must already be in the DEM's projected CRS. Points are
-    spaced ``grid_step_m`` apart and only kept when inside the polygon.
-    """
-    minx, miny, maxx, maxy = search_area.bounds
-    if grid_step_m <= 0:
-        return []
-    xs = np.arange(minx, maxx + grid_step_m * 1e-9, grid_step_m)
-    ys = np.arange(miny, maxy + grid_step_m * 1e-9, grid_step_m)
-    if xs.size == 0 or ys.size == 0:
-        return []
-    # Column-major so the ordering matches the previous x-outer/y-inner loop.
-    gx, gy = np.meshgrid(xs, ys, indexing="ij")
-    gx = gx.ravel()
-    gy = gy.ravel()
-    inside = shapely.contains_xy(search_area, gx, gy)
-    return list(zip(gx[inside].tolist(), gy[inside].tolist()))
 
 
 def score_viewshed(visibility: np.ndarray, cone: np.ndarray) -> float:

@@ -1,0 +1,180 @@
+"""Terrain model loading, area search and point result (audit plan 03)."""
+
+from __future__ import annotations
+
+import math
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+from pyproj import Transformer
+from rasterio.transform import Affine, from_origin
+from shapely.geometry import Point
+
+from app.engine import area_search, terrain_model
+from app.engine.area_search import SearchCancelled, score_points
+from app.engine.geo import OutsideDatasetError
+from app.engine.horizon import to_wgs84
+from app.engine.sightlines import point_view, ring_rays
+from app.worker.raster_import import _check_grid
+from tests import terrain
+from tests.test_scenarios import UTM32, make_model
+
+PARAMS = {
+    "azimuth": 270.0, "fov": 40.0, "target_altitude_deg": 2.0, "horizon_km": 1.5,
+    "radius_km": 1.0, "observer_height": 1.8,
+}
+
+
+def grid_points(count: int) -> list[tuple]:
+    rng = np.random.default_rng(2)
+    offsets = rng.uniform(-300.0, 300.0, size=(count, 2))
+    return [(terrain.OBSERVER_X + e, terrain.OBSERVER_Y + n) for e, n in offsets]
+
+
+def test_thread_count_does_not_change_the_result():
+    model = make_model(terrain.random_hills(seed=3))
+    points = grid_points(400)
+    progress = []
+
+    one = score_points(model, points, PARAMS, threads=1)
+    eight = score_points(
+        model, points, PARAMS, threads=8, on_progress=lambda *p: progress.append(p)
+    )
+
+    assert one == eight
+    assert [done for done, _ in progress] == sorted(done for done, _ in progress)
+    assert progress[-1] == (400, 400)
+
+
+def test_cancelling_stops_within_one_chunk(monkeypatch):
+    model = make_model(terrain.flat())
+    traced = []
+    real = area_search.trace_into
+    monkeypatch.setattr(area_search, "trace_into", lambda *a: (traced.append(1), real(*a)))
+    cancelled = []
+
+    with pytest.raises(SearchCancelled):
+        score_points(
+            model, grid_points(1000), PARAMS, threads=1,
+            on_progress=lambda *_: cancelled.append(True),
+            is_cancelled=lambda: bool(cancelled),
+        )
+
+    assert len(traced) <= 2 * area_search.CHUNK
+
+
+def test_a_position_without_data_has_no_score():
+    model = make_model(terrain.flat())
+
+    (feature,) = score_points(model, [(terrain.X0 - 100.0, terrain.OBSERVER_Y)], PARAMS)
+
+    assert feature["properties"]["score"] is None
+    assert feature["properties"]["eye_m"] is None
+
+
+@pytest.mark.parametrize("full_circle", [True, False])
+@pytest.mark.parametrize("distance_m", [100.0, 500.0, 2000.0])
+def test_dots_on_a_ring_are_about_the_spacing_apart(distance_m, full_circle):
+    spacing = 50.0
+    rays = 720 if full_circle else 721
+    kept = ring_rays(rays, distance_m, spacing, full_circle)
+    gaps = np.diff(np.append(kept, kept[0] + rays) if full_circle else kept)
+    arcs = gaps * distance_m * math.radians(0.5)
+
+    assert np.all((arcs >= 0.5 * spacing) & (arcs <= 2.0 * spacing))
+
+
+def test_point_view_and_dot_spacing():
+    model = make_model(terrain.random_hills(seed=4))
+    lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
+
+    def view(spacing):
+        return point_view(model, lng, lat, {**PARAMS, "display_spacing_m": spacing})
+
+    fine, coarse = view(50.0), view(100.0)
+
+    assert fine["summary"] == coarse["summary"]
+    assert fine["horizon"] == coarse["horizon"]
+    assert len(fine["horizon"]) == 81
+    assert fine["meta"]["warnings"] == []
+
+    def states(result):
+        return {
+            (f["properties"]["azimuth"], f["properties"]["distance_m"]): f["properties"]["state"]
+            for f in result["samples"]["features"]
+        }
+
+    fine_states, coarse_states = states(fine), states(coarse)
+    shared = fine_states.keys() & coarse_states.keys()
+    assert shared
+    assert all(fine_states[key] == coarse_states[key] for key in shared)
+
+
+def test_point_outside_the_data_is_rejected():
+    model = make_model(terrain.flat())
+    lng, lat = to_wgs84(UTM32, terrain.X0 - 100.0, terrain.OBSERVER_Y)
+
+    with pytest.raises(OutsideDatasetError):
+        point_view(model, lng, lat, PARAMS)
+
+
+def _write(path, data, cell, west, north):
+    with rasterio.open(
+        path, "w", driver="GTiff", height=data.shape[0], width=data.shape[1], count=1,
+        dtype="float32", crs="EPSG:25832", nodata=-9999.0,
+        transform=from_origin(west, north, cell, cell),
+    ) as dst:
+        dst.write(data.astype(np.float32), 1)
+
+
+class _NoFarDatasets:
+    """Stands in for the session: only the query for ``far`` datasets reaches it."""
+
+    def __init__(self, names=()):
+        self.names = list(names)
+
+    def execute(self, _statement):
+        return self
+
+    def scalars(self):
+        return iter(self.names)
+
+
+def test_build_terrain_model_fills_the_horizon_from_far_data(tmp_path, monkeypatch):
+    x, y = terrain.OBSERVER_X, terrain.OBSERVER_Y
+    _write(tmp_path / "near.tif", np.full((200, 200), 100.0), 10.0, x - 1000, y + 1000)
+    _write(tmp_path / "far.tif", np.full((200, 200), 500.0), 100.0, x - 10_000, y + 10_000)
+    empty = gpd.GeoDataFrame(geometry=[])
+    monkeypatch.setattr(terrain_model, "fetch_obstacles", lambda *_: (empty, empty))
+    monkeypatch.setattr(terrain_model, "coverage_warnings", lambda *_: [])
+    lng, lat = Transformer.from_crs(UTM32, "EPSG:4326", always_xy=True).transform(x, y)
+
+    model = terrain_model.build_terrain_model(
+        _NoFarDatasets(["far.tif"]), "near.tif", Point(lng, lat), 5.0, 30.0, 15.0,
+        processed_dir=tmp_path,
+    )
+
+    def far_at(east):
+        row = int((model.far.y0 - y) / model.far.cell)
+        return model.far.data[row, int((x + east - model.far.x0) / model.far.cell)]
+
+    assert model.terrain.cell == 10.0
+    assert model.far.cell == 50.0
+    assert far_at(3000.0) == pytest.approx(500.0)  # only the far dataset reaches here
+    assert far_at(0.0) == pytest.approx(500.0)  # far first, detail fills the rest
+    with pytest.raises(ValueError):
+        terrain_model.build_terrain_model(
+            _NoFarDatasets(), "../near.tif", Point(lng, lat), 5.0, 30.0, 15.0,
+            processed_dir=tmp_path,
+        )
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [Affine(10, 1, 0, 0, -10, 0), Affine(10, 0, 0, 0, -12, 0), Affine(10, 0, 0, 0, 10, 0)],
+)
+def test_import_rejects_grids_the_kernels_cannot_read(transform):
+    with pytest.raises(ValueError):
+        _check_grid(transform)

@@ -10,8 +10,8 @@ from pyproj import Transformer
 from rasterio.crs import CRS
 from rasterio.transform import from_origin
 
-import app.engine.area_search as area
-from app.engine.area_search import run_area_search, sample_grid_points, score_viewshed
+import app.engine.legacy_area_search as area
+from app.engine.legacy_area_search import run_area_search, sample_grid_points, score_viewshed
 from shapely.geometry import Point, Polygon
 
 CRS_25832 = CRS.from_epsg(25832)

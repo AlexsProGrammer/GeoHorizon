@@ -1,13 +1,10 @@
 import { useEffect, useState } from 'react'
 import type maplibregl from 'maplibre-gl'
 
-type MapRef = React.MutableRefObject<maplibregl.Map | null>
-
-export default function Compass({ mapRef }: { mapRef: MapRef }) {
+export default function Compass({ map }: { map: maplibregl.Map | null }) {
   const [bearing, setBearing] = useState(0)
 
   useEffect(() => {
-    const map = mapRef.current
     if (!map) return
     const update = () => setBearing(map.getBearing())
     update()
@@ -17,10 +14,10 @@ export default function Compass({ mapRef }: { mapRef: MapRef }) {
       map.off('rotate', update)
       map.off('moveend', update)
     }
-  }, [mapRef])
+  }, [map])
 
   function resetNorth() {
-    mapRef.current?.easeTo({ bearing: 0, duration: 400 })
+    map?.easeTo({ bearing: 0, duration: 400 })
   }
 
   // Rotate the compass rose opposite the bearing so N points to true north.

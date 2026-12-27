@@ -4,7 +4,7 @@
   "sources": {
     "basemap": {
       "type": "vector",
-      "url": "pmtiles://http://localhost:3002/tiles/basemap.pmtiles",
+      "url": "pmtiles:///tiles/basemap.pmtiles",
       "attribution": "OpenStreetMap contributors"
     }
   },
@@ -26,7 +26,9 @@
       "type": "fill",
       "source": "basemap",
       "source-layer": "landcover",
-      "paint": { "fill-color": "#cdebb3" }
+      "paint": {
+        "fill-color": ["match", ["get", "class"], ["wood", "forest"], "#6fa862", "#cdebb3"]
+      }
     },
     {
       "id": "landuse",
@@ -36,20 +38,20 @@
       "paint": { "fill-color": "#e6e6de" }
     },
     {
-      "id": "roads",
-      "type": "line",
-      "source": "basemap",
-      "source-layer": "transportation",
-      "minzoom": 8,
-      "paint": { "line-color": "#ffffff", "line-width": 2 }
-    },
-    {
       "id": "roads-casing",
       "type": "line",
       "source": "basemap",
       "source-layer": "transportation",
       "minzoom": 8,
       "paint": { "line-color": "#d8c9a8", "line-width": 3 }
+    },
+    {
+      "id": "roads",
+      "type": "line",
+      "source": "basemap",
+      "source-layer": "transportation",
+      "minzoom": 8,
+      "paint": { "line-color": "#ffffff", "line-width": 2 }
     },
     {
       "id": "buildings",

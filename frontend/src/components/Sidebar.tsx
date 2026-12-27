@@ -1,141 +1,44 @@
 import { useEffect } from 'react'
-import { Ban, Crosshair, Map as MapIcon, MapPin, Mountain, Play } from 'lucide-react'
-import { useMapStore, type ViewshedStatus } from '../store/useMapStore'
-import { cancelViewshed, startAreaSearch, startPointSightline } from '../services/api'
+import { Ban, Crosshair, Map as MapIcon, MapPin, Mountain, Play, X } from 'lucide-react'
+import { canCalculate, useMapStore } from '../store/useMapStore'
+import { isRunning } from '../services/jobTracker'
+import { areaLimitError } from '../services/request'
 import Legend from './Legend'
 
-const ACTIVE_STATUSES: ViewshedStatus[] = [
-  'STARTED',
-  'CONNECTED',
-  'FETCHING_DEM',
-  'BUILDING_DSM',
-  'COMPUTING_VIEWSHED',
-  'APPLYING_CONE',
-  'PREPARING_AREA',
-  'SAMPLING',
-  'CALCULATING',
-]
-
-export default function Sidebar() {
-  const observerLat = useMapStore((s) => s.observerLat)
-  const observerLng = useMapStore((s) => s.observerLng)
-  const searchMode = useMapStore((s) => s.searchMode)
-  const searchPolygon = useMapStore((s) => s.searchPolygon)
-  const gridStepM = useMapStore((s) => s.gridStepM)
-  const estimatedPointCount = useMapStore((s) => s.estimatedPointCount)
-  const radiusKm = useMapStore((s) => s.radiusKm)
-  const azimuth = useMapStore((s) => s.azimuth)
-  const fov = useMapStore((s) => s.fov)
-  const pointSpacingM = useMapStore((s) => s.pointSpacingM)
-  const panoramicMode = useMapStore((s) => s.panoramicMode)
-  const treeOffset = useMapStore((s) => s.treeOffset)
-  const buildingOffset = useMapStore((s) => s.buildingOffset)
-  const observerHeight = useMapStore((s) => s.observerHeight)
-  const horizonEnabled = useMapStore((s) => s.horizonEnabled)
-  const selectedCog = useMapStore((s) => s.selectedCog)
-  const availableCogs = useMapStore((s) => s.availableCogs)
-  const taskId = useMapStore((s) => s.taskId)
-  const status = useMapStore((s) => s.status)
-  const resultGeoJSON = useMapStore((s) => s.resultGeoJSON)
-
-  const setRadius = useMapStore((s) => s.setRadius)
-  const setAzimuth = useMapStore((s) => s.setAzimuth)
-  const setFov = useMapStore((s) => s.setFov)
-  const setPointSpacing = useMapStore((s) => s.setPointSpacing)
-  const setPanoramicMode = useMapStore((s) => s.setPanoramicMode)
-  const setTreeOffset = useMapStore((s) => s.setTreeOffset)
-  const setBuildingOffset = useMapStore((s) => s.setBuildingOffset)
-  const setObserverHeight = useMapStore((s) => s.setObserverHeight)
-  const setHorizonEnabled = useMapStore((s) => s.setHorizonEnabled)
-  const setSearchMode = useMapStore((s) => s.setSearchMode)
-  const setGridStep = useMapStore((s) => s.setGridStep)
-  const setCog = useMapStore((s) => s.setCog)
-  const setTaskId = useMapStore((s) => s.setTaskId)
-  const setProgress = useMapStore((s) => s.setProgress)
-  const setError = useMapStore((s) => s.setError)
-  const resetTask = useMapStore((s) => s.resetTask)
-  const resetResult = useMapStore((s) => s.resetResult)
-  const resetAnalysis = useMapStore((s) => s.resetAnalysis)
-  const fetchAvailableCogs = useMapStore((s) => s.fetchAvailableCogs)
+export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const state = useMapStore()
+  const {
+    observer, searchMode, searchPolygon, gridStepM, estimatedPointCount, radiusKm, azimuth, fov,
+    displaySpacingM, panoramicMode, targetAltitudeDeg, horizonKm, treeHeight, buildingHeight,
+    observerHeight, terrainExaggeration, datasets, dataset, result, jobState,
+    set, setSearchMode, setDataset, calculate, cancel, reset, loadDatasets,
+  } = state
 
   useEffect(() => {
-    fetchAvailableCogs()
-  }, [fetchAvailableCogs])
+    void loadDatasets()
+  }, [loadDatasets])
 
-  const isProcessing = ACTIVE_STATUSES.includes(status)
-  const canCalculate =
-    !!selectedCog &&
-    !isProcessing &&
-    (searchMode === 'point'
-      ? observerLat != null && observerLng != null
-      : searchPolygon != null)
+  const running = isRunning(jobState)
+  const limitError =
+    searchMode === 'area' ? areaLimitError(searchPolygon, gridStepM, state.limits) : null
 
-  async function handleCalculate() {
-    if (!canCalculate || !selectedCog) return
-    resetResult()
-    setError(null)
-    setProgress(0, 'STARTED', 'Dispatching task...')
-    const effectiveFov = panoramicMode ? 360 : fov
-    try {
-      let task_id: string
-      if (searchMode === 'area' && searchPolygon) {
-        const res = await startAreaSearch({
-          cog_path: selectedCog,
-          search_area: searchPolygon.geometry,
-          radius_km: radiusKm,
-          azimuth,
-          fov: effectiveFov,
-          grid_step_m: gridStepM,
-          observer_height: observerHeight,
-          tree_height: treeOffset,
-          building_height: buildingOffset,
-          horizon_enabled: horizonEnabled,
-        })
-        task_id = res.task_id
-      } else if (observerLat != null && observerLng != null) {
-        const res = await startPointSightline({
-          cog_path: selectedCog,
-          lat: observerLat,
-          lng: observerLng,
-          radius_km: radiusKm,
-          azimuth,
-          fov: effectiveFov,
-          observer_height: observerHeight,
-          tree_height: treeOffset,
-          building_height: buildingOffset,
-          sample_step_m: pointSpacingM,
-          display_spacing_m: pointSpacingM,
-          horizon_enabled: horizonEnabled,
-        })
-        task_id = res.task_id
-      } else {
-        return
-      }
-      setTaskId(task_id)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setProgress(0, 'FAILURE', 'Failed to start calculation')
-      setTaskId(null)
-    }
-  }
-
-  async function handleCancel() {
-    if (!taskId) return
-    try {
-      await cancelViewshed(taskId)
-    } finally {
-      resetTask()
-      resetResult()
-    }
-  }
-
-  function handleReset() {
-    resetAnalysis()
+  function handleCalculate() {
+    onClose() // on a phone the map should be visible
+    void calculate()
   }
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col gap-5 overflow-y-auto border-r border-zinc-200 bg-white p-4">
-      <h1 className="text-2xl font-bold text-zinc-800">GeoHorizon</h1>
+    <aside
+      className={`${
+        open ? 'flex' : 'hidden'
+      } absolute inset-y-0 left-0 z-30 w-80 max-w-[88vw] shrink-0 flex-col gap-5 overflow-y-auto border-r border-zinc-200 bg-white p-4 shadow-xl md:static md:flex md:shadow-none`}
+    >
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold text-zinc-800">GeoHorizon</h1>
+        <button onClick={onClose} aria-label="Close settings" className="p-1 md:hidden">
+          <X size={20} />
+        </button>
+      </div>
 
       <section>
         <h2 className="mb-2 text-sm font-semibold text-zinc-700">Analysis Mode</h2>
@@ -167,7 +70,7 @@ export default function Sidebar() {
         <h2 className="mb-2 text-sm font-semibold text-zinc-700">View Direction</h2>
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1">
           <button
-            onClick={() => setPanoramicMode(true)}
+            onClick={() => set({ panoramicMode: true })}
             className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${
               panoramicMode
                 ? 'bg-white text-emerald-700 shadow-sm'
@@ -177,7 +80,7 @@ export default function Sidebar() {
             360° Panoramic
           </button>
           <button
-            onClick={() => setPanoramicMode(false)}
+            onClick={() => set({ panoramicMode: false })}
             className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-medium transition-colors ${
               !panoramicMode
                 ? 'bg-white text-emerald-700 shadow-sm'
@@ -202,9 +105,9 @@ export default function Sidebar() {
           )}
         </h2>
         {searchMode === 'point' ? (
-          observerLat != null && observerLng != null ? (
+          observer ? (
             <p className="text-sm text-zinc-600">
-              {observerLat.toFixed(5)}, {observerLng.toFixed(5)}
+              {observer[1].toFixed(5)}, {observer[0].toFixed(5)}
             </p>
           ) : (
             <p className="text-sm text-zinc-500">Click on the map to set the observer position.</p>
@@ -223,76 +126,61 @@ export default function Sidebar() {
           <Mountain size={16} className="text-zinc-500" /> Elevation Dataset
         </h2>
         <select
-          value={selectedCog ?? ''}
-          onChange={(e) => e.target.value && setCog(e.target.value)}
+          value={dataset ?? ''}
+          onChange={(e) => e.target.value && setDataset(e.target.value)}
           className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-800"
         >
           <option value="" disabled>
-            {availableCogs.length ? 'Select a COG…' : 'No COGs available'}
+            {datasets.length ? 'Select a dataset…' : 'No datasets available'}
           </option>
-          {availableCogs.map((cog) => (
-            <option key={cog.path} value={cog.path}>
-              {cog.name}
+          {datasets.map((d) => (
+            <option key={d.filename} value={d.filename}>
+              {d.filename}
+              {d.role === 'far' ? ' (far)' : ''}
             </option>
           ))}
         </select>
       </section>
 
-      {searchMode === 'point' && (
-        <Slider
-          label="Point Spacing"
-          value={pointSpacingM}
-          display={`${pointSpacingM} m`}
-          min={10}
-          max={500}
-          step={10}
-          onChange={setPointSpacing}
-        />
-      )}
-      <Slider
-        label={searchMode === 'point' ? 'Observation Radius' : 'Preview Radius'}
-        value={radiusKm}
-        display={`${radiusKm} km`}
-        min={1}
-        max={50}
-        step={1}
-        onChange={setRadius}
-      />
       {!panoramicMode && (
         <>
-          <Slider label="Azimuth" value={azimuth} display={`${azimuth}°`} min={0} max={359} step={1} onChange={setAzimuth} />
-          <Slider
-            label="Field of View"
-            value={fov}
-            display={`${fov}°`}
-            min={10}
-            max={360}
-            step={5}
-            onChange={setFov}
-          />
+          <Slider label="Azimuth" value={azimuth} display={`${azimuth}°`} min={0} max={359} step={1}
+            help="Direction of view, clockwise from true north."
+            onChange={(v) => set({ azimuth: v })} />
+          <Slider label="Field of View" value={fov} display={`${fov}°`} min={10} max={355} step={5}
+            onChange={(v) => set({ fov: v })} />
         </>
       )}
-      {searchMode === 'area' && (
+      <Slider label="Target altitude" value={targetAltitudeDeg} display={`${targetAltitudeDeg}°`}
+        min={0} max={45} step={0.5} help="Height above the horizon that must be free."
+        onChange={(v) => set({ targetAltitudeDeg: v })} />
+      <Slider label="Landscape radius" value={radiusKm} display={`${radiusKm} km`} min={1} max={50} step={1}
+        help={searchMode === 'point'
+          ? 'How far the dots show which ground you can see.'
+          : 'Range for the view distance of each position.'}
+        onChange={(v) => set({ radiusKm: v })} />
+      <Slider label="Check distance" value={horizonKm} display={`${horizonKm} km`} min={5} max={200} step={5}
+        help="How far to look for mountains that block the horizon."
+        onChange={(v) => set({ horizonKm: v })} />
+
+      {searchMode === 'point' ? (
+        <Slider label="Dot spacing (display only)" value={displaySpacingM} display={`${displaySpacingM} m`}
+          min={10} max={500} step={10} onChange={(v) => set({ displaySpacingM: v })} />
+      ) : (
         <section>
-          <Slider
-            label="Grid Step"
-            value={gridStepM}
-            display={`${gridStepM} m`}
-            min={10}
-            max={500}
-            step={10}
-            onChange={setGridStep}
-          />
-          <p className="mt-1 flex items-center justify-between text-xs text-zinc-500">
-            <span>≈ {estimatedPointCount.toLocaleString()} points</span>
-            {gridStepM > 0 && (
-              <span>Density: {Math.round(1_000_000 / (gridStepM * gridStepM)).toLocaleString()} pts/km²</span>
-            )}
+          <Slider label="Grid Step" value={gridStepM} display={`${gridStepM} m`} min={10} max={500} step={10}
+            onChange={(v) => set({ gridStepM: v })} />
+          <p className="mt-1 text-xs text-zinc-500">
+            ≈ {estimatedPointCount.toLocaleString()} positions
           </p>
+          {limitError && <p className="mt-1 text-xs font-semibold text-red-600">{limitError}</p>}
         </section>
       )}
-      <Slider label="Tree Offset" value={treeOffset} display={`${treeOffset} m`} min={0} max={100} step={1} onChange={setTreeOffset} />
-      <Slider label="Building Offset" value={buildingOffset} display={`${buildingOffset} m`} min={0} max={100} step={1} onChange={setBuildingOffset} />
+
+      <Slider label="Default tree height" value={treeHeight} display={`${treeHeight} m`} min={0} max={100} step={1}
+        help="For forests without a known height." onChange={(v) => set({ treeHeight: v })} />
+      <Slider label="Default building height" value={buildingHeight} display={`${buildingHeight} m`} min={0} max={100} step={1}
+        help="For buildings without a known height." onChange={(v) => set({ buildingHeight: v })} />
 
       <section>
         <label className="mb-1 flex items-center justify-between text-sm font-semibold text-zinc-700">
@@ -305,38 +193,27 @@ export default function Sidebar() {
           min={0}
           max={500}
           step={0.1}
-          onChange={(e) => setObserverHeight(Number(e.target.value))}
+          onChange={(e) => set({ observerHeight: Math.min(500, Math.max(0, Number(e.target.value))) })}
           className="w-full rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-800"
         />
       </section>
 
-      <section className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          checked={horizonEnabled}
-          onChange={(e) => setHorizonEnabled(e.target.checked)}
-          className="mt-0.5 h-4 w-4 accent-emerald-600"
-        />
-        <label className="text-sm text-zinc-700">
-          <span className="font-semibold">Horizon check (100 km)</span>
-          <span className="block text-xs font-normal text-zinc-500">
-            Casts long rays to verify no distant mountains block the view.
-          </span>
-        </label>
-      </section>
+      <Slider label="3D terrain (display only)" value={terrainExaggeration}
+        display={`${terrainExaggeration.toFixed(1)}×`} min={1} max={2} step={0.1}
+        onChange={(v) => set({ terrainExaggeration: v })} />
 
-      {resultGeoJSON && <Legend />}
+      {result && <Legend />}
 
       <div className="flex gap-2">
         <button
-          onClick={handleReset}
+          onClick={reset}
           className="flex flex-1 items-center justify-center gap-2 rounded-md border border-zinc-300 bg-zinc-100 px-4 py-2 text-sm font-semibold text-zinc-700 transition-colors hover:bg-zinc-200"
         >
           Reset
         </button>
-        {isProcessing ? (
+        {running ? (
           <button
-            onClick={handleCancel}
+            onClick={() => void cancel()}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700"
           >
             <Ban size={16} /> Cancel
@@ -344,7 +221,7 @@ export default function Sidebar() {
         ) : (
           <button
             onClick={handleCalculate}
-            disabled={!canCalculate}
+            disabled={!canCalculate(state)}
             className="flex flex-1 items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Play size={16} /> {searchMode === 'area' ? 'Search Area' : 'Calculate'}
@@ -362,6 +239,7 @@ function Slider({
   min,
   max,
   step,
+  help,
   onChange,
 }: {
   label: string
@@ -370,23 +248,27 @@ function Slider({
   min: number
   max: number
   step: number
+  help?: string
   onChange: (v: number) => void
 }) {
   return (
     <section>
-      <label className="mb-1 flex items-center justify-between text-sm font-semibold text-zinc-700">
-        <span>{label}</span>
-        <span className="font-normal text-zinc-500">{display}</span>
+      <label className="block">
+        <span className="mb-1 flex items-center justify-between text-sm font-semibold text-zinc-700">
+          <span>{label}</span>
+          <span className="font-normal text-zinc-500">{display}</span>
+        </span>
+        <input
+          type="range"
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="w-full accent-emerald-600"
+        />
       </label>
-      <input
-        type="range"
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-emerald-600"
-      />
+      {help && <p className="text-xs text-zinc-500">{help}</p>}
     </section>
   )
 }

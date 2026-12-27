@@ -1,77 +1,82 @@
-import { AlertTriangle, Loader2, X } from 'lucide-react'
-import { useMapStore, type ViewshedStatus } from '../store/useMapStore'
-
-const ACTIVE_STATUSES: ViewshedStatus[] = [
-  'STARTED',
-  'CONNECTED',
-  'FETCHING_DEM',
-  'BUILDING_DSM',
-  'COMPUTING_VIEWSHED',
-  'APPLYING_CONE',
-]
+import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react'
+import { useMapStore } from '../store/useMapStore'
+import { isRunning } from '../services/jobTracker'
 
 export default function ProgressBar() {
+  const jobState = useMapStore((s) => s.jobState)
   const progress = useMapStore((s) => s.progress)
-  const status = useMapStore((s) => s.status)
   const step = useMapStore((s) => s.step)
   const errorMessage = useMapStore((s) => s.errorMessage)
-  const resetTask = useMapStore((s) => s.resetTask)
+  const connectionLost = useMapStore((s) => s.connectionLost)
+  const resultError = useMapStore((s) => s.resultError)
+  const loadResult = useMapStore((s) => s.loadResult)
+  const dismiss = useMapStore((s) => s.dismissJob)
 
-  const isActive = ACTIVE_STATUSES.includes(status)
-  const isError = status === 'FAILURE'
-  const isCancelled = status === 'CANCELLED'
-  const isDone = status === 'SUCCESS'
+  if (!jobState) return null
 
-  // Nothing worth showing while idle.
-  if (status === 'IDLE') return null
+  const running = isRunning(jobState)
+  const failed = jobState === 'FAILURE' || resultError !== null
+  const cancelled = jobState === 'CANCELLED'
+  const title = resultError
+    ? 'Could not load the result'
+    : jobState === 'FAILURE'
+      ? 'Calculation failed'
+      : cancelled
+        ? 'Cancelled'
+        : step || jobState
 
   return (
     <div
-      className={`pointer-events-auto absolute left-1/2 top-4 z-10 w-96 -translate-x-1/2 rounded-lg border p-3 shadow-lg backdrop-blur ${
-        isError
+      className={`pointer-events-auto rounded-lg border p-3 shadow-lg backdrop-blur ${
+        failed
           ? 'border-red-300 bg-red-50/95'
-          : isCancelled
+          : cancelled
             ? 'border-amber-300 bg-amber-50/95'
             : 'border-zinc-200 bg-white/90'
       }`}
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span
-          className={`flex items-center gap-2 text-sm font-medium ${
-            isError ? 'text-red-700' : isCancelled ? 'text-amber-700' : 'text-zinc-700'
-          }`}
-        >
-          {isError ? (
-            <AlertTriangle size={16} />
-          ) : isActive ? (
-            <Loader2 size={16} className="animate-spin" />
-          ) : (
-            <Loader2 size={16} />
-          )}
-          {isError ? 'Calculation failed' : isCancelled ? 'Cancelled' : step || status}
-        </span>
-        {!isError && <span className="text-sm font-semibold text-zinc-800">{progress}%</span>}
-        <button
-          onClick={resetTask}
-          aria-label="Dismiss"
-          className="ml-auto rounded p-1 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-800"
-        >
-          <X size={14} />
-        </button>
+      <div className="flex items-center gap-2 text-sm font-medium text-zinc-700">
+        {failed ? (
+          <AlertTriangle size={16} className="shrink-0 text-red-700" />
+        ) : running ? (
+          <Loader2 size={16} className="shrink-0 animate-spin" />
+        ) : (
+          <CheckCircle2 size={16} className="shrink-0" />
+        )}
+        <span>{title}</span>
+        {running && <span className="ml-auto font-semibold text-zinc-800">{progress}%</span>}
+        {!running && (
+          <button
+            onClick={dismiss}
+            aria-label="Dismiss"
+            className="ml-auto rounded p-1 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-800"
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
-      {isError && errorMessage && (
-        <p className="mb-2 rounded bg-red-100 px-2 py-1.5 text-xs leading-snug text-red-700 break-words">
-          {errorMessage}
+      {(errorMessage || resultError) && (
+        <p className="mt-2 break-words rounded bg-red-100 px-2 py-1.5 text-xs leading-snug text-red-700">
+          {resultError ?? errorMessage}
         </p>
       )}
-      {isCancelled && <p className="mb-2 text-xs text-amber-700">The calculation was cancelled.</p>}
-
-      {!isError && !isCancelled && (
-        <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
+      {resultError && (
+        <button
+          onClick={() => void loadResult()}
+          className="mt-2 rounded bg-red-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700"
+        >
+          Try again
+        </button>
+      )}
+      {running && connectionLost && (
+        <p className="mt-2 text-xs text-amber-700">Connection lost. Reconnecting…</p>
+      )}
+      {running && (
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-200">
           <div
-            className={`h-full rounded-full transition-all duration-300 ${isDone ? 'bg-emerald-500' : 'bg-emerald-500'}`}
-            style={{ width: `${isDone ? 100 : progress}%` }}
+            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+            style={{ width: `${progress}%` }}
           />
         </div>
       )}

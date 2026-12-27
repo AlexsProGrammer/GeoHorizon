@@ -149,8 +149,13 @@ def cancel(task_id: UUID):
 
 @router.get("/datasets")
 def datasets():
+    """Elevation datasets, and the limits of an area search."""
     with SessionLocal() as session:
         return {
+            "limits": {
+                "max_area_points": settings.MAX_AREA_POINTS,
+                "max_area_side_m": settings.MAX_AREA_SIDE_M,
+            },
             "datasets": [
                 {
                     "filename": row.filename,

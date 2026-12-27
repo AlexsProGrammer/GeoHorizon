@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.3.2] - Unreleased
+Frontend correctness (audit plan 05). The frontend now works with the API of 0.3.1, so plans 03–05
+are complete and can be released together. This replaces the "Do not release yet" notes below.
+
+**Upgrading:** rebuild the images (`docker compose -f docker/docker-compose.yml up --build`); the
+map style and the frontend packages changed.
+
+### Fixed
+- Dot colours use fixed score thresholds instead of ranking the results against each other. Positions
+  without enough data are grey.
+- Horizon arcs are drawn per direction and no longer go the wrong way round across north.
+- The app works from other devices in the network: WebSocket and base map use the address of the page.
+- Cancel stays visible while a job runs, errors of failed jobs are shown, a lost connection is
+  retried, and a result that could not be loaded can be requested again.
+- Hover information keeps its details when the elevation arrives, disappears outside the map and
+  stays inside the window. Elevation is shown to the metre, from the selected dataset.
+- The compass follows the map.
+- Roads are drawn above their casing.
+
+### Added
+- Settings for the target altitude (default 2°) and the check distance (5–200 km).
+- Hover details for area dots, point dots and horizon arcs.
+- Result warnings, and a "Settings changed" notice with faded dots for outdated results.
+- Observer marker, dataset coverage outline and a message for clicks outside it.
+- Slider for the 3D terrain exaggeration (default 1.0, was 1.5).
+- Sidebar as a panel that opens and closes on narrow screens. On touch screens, tapping a result
+  shows its details.
+- The search button is disabled, with the reason, for areas above the server limits.
+  `GET /viewshed/datasets` returns these `limits`.
+- Frontend unit tests (Vitest), run in CI together with the type check.
+
+### Changed
+- Dot colours also differ in size and outline, and shrink when zoomed out.
+- The legend filters the map layers, also for point results. Forest has its own colour.
+- "Point Spacing" is now "Dot spacing (display only)", "Preview Radius" is "Landscape radius", and
+  the tree and building offsets are default heights. The horizon check is always on.
+- The map starts at the coverage of the selected dataset.
+- `MapView` is split into hooks and a layer module.
+
 ## [0.3.1] - Unreleased
 API and background jobs (audit plan 04). **Do not release yet:** the frontend still uses the old API
 and does not work with this version until audit plan 05 is done.

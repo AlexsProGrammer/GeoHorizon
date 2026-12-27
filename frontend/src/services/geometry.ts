@@ -1,4 +1,5 @@
-import type { Feature, LineString, Polygon } from 'geojson'
+import type { Feature, FeatureCollection, LineString, MultiPolygon, Polygon } from 'geojson'
+import type { AzimuthStatus, HorizonEntry } from './api'
 
 const EARTH_RADIUS_KM = 6371
 const METERS_PER_KM = 1000
@@ -50,11 +51,8 @@ export function buildPolygonFeature(
 }
 
 /**
- * Build a wedge/cone polygon representing the directional viewshed preview.
- *
- * The cone originates at `(lng, lat)`, points toward `azimuth` (0 = North,
- * 90 = East, 270 = West) and spans `fov` degrees wide, extending `radiusKm`
- * out. Returns a GeoJSON Polygon feature suitable for a Deck.gl GeoJsonLayer.
+ * The cone preview: it starts at ``(lng, lat)``, points toward ``azimuth``
+ * (degrees from true north) and spans ``fov`` degrees. 360° is a full circle.
  */
 export function buildConePolygon(
   lng: number,
@@ -65,17 +63,16 @@ export function buildConePolygon(
   numPoints = 64,
 ): Feature<Polygon> {
   const radiusMeters = radiusKm * 1000
-  const isPanoramic = fov >= 360
-  const sweepFrom = isPanoramic ? -180 : azimuth - fov / 2
-  const sweepTo = isPanoramic ? 180 : azimuth + fov / 2
+  const full = fov >= 360
+  const from = full ? 0 : azimuth - fov / 2
+  const span = full ? 360 : fov
 
-  const coords: [number, number][] = [[lng, lat]]
+  const coords: [number, number][] = []
   for (let i = 0; i <= numPoints; i++) {
-    const angle = sweepFrom + ((sweepTo - sweepFrom) * i) / numPoints
-    const point = destinationPoint(lng, lat, radiusMeters, angle)
-    coords.push(point)
+    coords.push(destinationPoint(lng, lat, radiusMeters, from + (span * i) / numPoints))
   }
-  coords.push([lng, lat])
+  if (full) coords[numPoints] = coords[0]
+  else coords.unshift([lng, lat]), coords.push([lng, lat])
 
   return {
     type: 'Feature',
@@ -84,31 +81,131 @@ export function buildConePolygon(
   }
 }
 
+/** An arc clockwise from ``startAzimuth`` to ``endAzimuth``. */
 export function buildArcSegment(
   lng: number,
   lat: number,
   radiusKm: number,
   startAzimuth: number,
   endAzimuth: number,
-  numPoints = 64,
 ): Feature<LineString> {
-  const radiusMeters = radiusKm * 1000
-  const start = destinationPoint(lng, lat, radiusMeters, startAzimuth)
-  const end = destinationPoint(lng, lat, radiusMeters, endAzimuth)
-  const coords: [number, number][] = [start]
-
-  for (let i = 1; i < numPoints; i++) {
-    const t = i / numPoints
-    const angle = startAzimuth + (endAzimuth - startAzimuth) * t
-    coords.push(destinationPoint(lng, lat, radiusMeters, angle))
+  const end = endAzimuth < startAzimuth ? endAzimuth + 360 : endAzimuth
+  const span = end - startAzimuth
+  const steps = Math.max(2, Math.ceil(span / 2))
+  const coords: [number, number][] = []
+  for (let i = 0; i <= steps; i++) {
+    coords.push(destinationPoint(lng, lat, radiusKm * 1000, startAzimuth + (span * i) / steps))
   }
-  coords.push(end)
-
   return {
     type: 'Feature',
     properties: {},
     geometry: { type: 'LineString', coordinates: coords },
   }
+}
+
+export interface ArcProperties {
+  status: AzimuthStatus
+  from: number
+  to: number
+}
+
+/** Angle between the rays of a horizon; they are evenly spaced, clockwise. */
+export function horizonStep(horizon: HorizonEntry[]): number {
+  if (horizon.length < 2) return 0.5
+  return (horizon[1].azimuth - horizon[0].azimuth + 360) % 360
+}
+
+/**
+ * One arc per run of equal status. Each azimuth covers half a step to both
+ * sides, so an end angle is never wrapped.
+ */
+export function buildHorizonArcs(
+  lng: number,
+  lat: number,
+  radiusKm: number,
+  horizon: HorizonEntry[],
+): FeatureCollection<LineString, ArcProperties> {
+  const step = horizonStep(horizon)
+  const features: Feature<LineString, ArcProperties>[] = []
+  let first = 0
+  for (let i = 1; i <= horizon.length; i++) {
+    if (i < horizon.length && horizon[i].status === horizon[first].status) continue
+    const from = horizon[first].azimuth - step / 2
+    const to = from + (i - first) * step
+    features.push({
+      ...buildArcSegment(lng, lat, radiusKm, from, to),
+      properties: { status: horizon[first].status, from, to },
+    })
+    first = i
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+/** Initial bearing from the first to the second position, 0–360°. */
+export function bearingDeg(from: [number, number], to: [number, number]): number {
+  const rad = Math.PI / 180
+  const lat1 = from[1] * rad
+  const lat2 = to[1] * rad
+  const dLng = (to[0] - from[0]) * rad
+  const y = Math.sin(dLng) * Math.cos(lat2)
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng)
+  return (Math.atan2(y, x) / rad + 360) % 360
+}
+
+export function nearestHorizonEntry(horizon: HorizonEntry[], azimuth: number): HorizonEntry | null {
+  const distance = (a: number) => Math.abs(((a - azimuth + 540) % 360) - 180)
+  return horizon.reduce<HorizonEntry | null>(
+    (best, entry) => (!best || distance(entry.azimuth) < distance(best.azimuth) ? entry : best),
+    null,
+  )
+}
+
+/** Whether a position lies inside a (multi)polygon, holes excluded. */
+export function pointInCoverage(
+  lng: number,
+  lat: number,
+  coverage: Polygon | MultiPolygon,
+): boolean {
+  const polygons = coverage.type === 'Polygon' ? [coverage.coordinates] : coverage.coordinates
+  return polygons.some((rings) => {
+    // Even-odd rule over all rings, so that holes count as outside.
+    let inside = false
+    for (const ring of rings) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [x1, y1] = ring[i]
+        const [x2, y2] = ring[j]
+        if (y1 > lat !== y2 > lat && lng < ((x2 - x1) * (lat - y1)) / (y2 - y1) + x1) {
+          inside = !inside
+        }
+      }
+    }
+    return inside
+  })
+}
+
+/** Area-weighted centre of the outer ring, or the mean of the vertices. */
+export function polygonCentre(vertices: [number, number][]): [number, number] | null {
+  if (!vertices.length) return null
+  // Relative to the first vertex, so that small polygons keep their precision.
+  const [ox, oy] = vertices[0]
+  let cx = 0
+  let cy = 0
+  let area = 0
+  for (let i = 0; i < vertices.length; i++) {
+    const x1 = vertices[i][0] - ox
+    const y1 = vertices[i][1] - oy
+    const x2 = vertices[(i + 1) % vertices.length][0] - ox
+    const y2 = vertices[(i + 1) % vertices.length][1] - oy
+    const cross = x1 * y2 - x2 * y1
+    area += cross
+    cx += (x1 + x2) * cross
+    cy += (y1 + y2) * cross
+  }
+  if (Math.abs(area) > 1e-12) return [ox + cx / (3 * area), oy + cy / (3 * area)]
+  return [
+    vertices.reduce((sum, v) => sum + v[0], 0) / vertices.length,
+    vertices.reduce((sum, v) => sum + v[1], 0) / vertices.length,
+  ]
 }
 
 /**
@@ -143,31 +240,4 @@ export function estimateGridPointCount(
   if (!polygon || gridStepM <= 0) return 0
   const areaKm2 = polygonAreaKm2(polygon)
   return Math.round((areaKm2 * METERS_PER_KM * METERS_PER_KM) / (gridStepM * gridStepM))
-}
-
-/**
- * Build a circular GeoJSON Polygon centred on ``(lng, lat)`` extending
- * ``radiusKm`` metres/kilometres out. Used by point mode to auto-generate its
- * search area so it runs through the same multi-point polygon scoring as area
- * mode. ``numPoints`` (default 64) controls the smoothness of the circle.
- */
-export function buildCirclePolygon(
-  lng: number,
-  lat: number,
-  radiusKm: number,
-  numPoints = 64,
-): Feature<Polygon> {
-  const radiusMeters = radiusKm * 1000
-  const coords: [number, number][] = []
-  for (let i = 0; i < numPoints; i++) {
-    const angle = (360 * i) / numPoints
-    coords.push(destinationPoint(lng, lat, radiusMeters, angle))
-  }
-  coords.push(coords[0])
-
-  return {
-    type: 'Feature',
-    properties: {},
-    geometry: { type: 'Polygon', coordinates: [coords] },
-  }
 }

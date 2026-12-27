@@ -1,0 +1,77 @@
+/** Turns the current settings into an API request, and checks the area limits. */
+
+import type { Feature, Polygon } from 'geojson'
+import type { AreaSearchRequest, PointRequest, ServerLimits } from './api'
+import { estimateGridPointCount } from './geometry'
+
+export interface Settings {
+  radiusKm: number
+  azimuth: number
+  fov: number
+  panoramicMode: boolean
+  targetAltitudeDeg: number
+  horizonKm: number
+  observerHeight: number
+  treeHeight: number
+  buildingHeight: number
+  displaySpacingM: number
+  gridStepM: number
+}
+
+export interface RequestInput extends Settings {
+  searchMode: 'point' | 'area'
+  dataset: string | null
+  observer: [number, number] | null // lng, lat
+  searchPolygon: Feature<Polygon> | null
+}
+
+/** ``null`` while the dataset, position or area is missing. */
+export function buildRequest(input: RequestInput): PointRequest | AreaSearchRequest | null {
+  if (!input.dataset) return null
+  const common = {
+    dataset: input.dataset,
+    azimuth: input.azimuth,
+    fov: input.panoramicMode ? 360 : input.fov,
+    target_altitude_deg: input.targetAltitudeDeg,
+    horizon_km: input.horizonKm,
+    radius_km: input.radiusKm,
+    observer_height: input.observerHeight,
+    tree_height: input.treeHeight,
+    building_height: input.buildingHeight,
+  }
+  if (input.searchMode === 'area') {
+    if (!input.searchPolygon) return null
+    return { ...common, search_area: input.searchPolygon.geometry, grid_step_m: input.gridStepM }
+  }
+  if (!input.observer) return null
+  const [lng, lat] = input.observer
+  return { ...common, lng, lat, display_spacing_m: input.displaySpacingM }
+}
+
+/** Why the server would refuse the area, or ``null``. */
+export function areaLimitError(
+  polygon: Feature<Polygon> | null,
+  gridStepM: number,
+  limits: ServerLimits,
+): string | null {
+  if (!polygon) return null
+  const ring = polygon.geometry.coordinates[0]
+  const lngs = ring.map((v) => v[0])
+  const lats = ring.map((v) => v[1])
+  const metresPerDegree = 111_195
+  const height = (Math.max(...lats) - Math.min(...lats)) * metresPerDegree
+  const width =
+    (Math.max(...lngs) - Math.min(...lngs)) *
+    metresPerDegree *
+    Math.cos((((Math.max(...lats) + Math.min(...lats)) / 2) * Math.PI) / 180)
+  if (Math.max(width, height) > limits.max_area_side_m) {
+    const side = limits.max_area_side_m / 1000
+    return `The area is too large; at most ${side} × ${side} km.`
+  }
+  const points = estimateGridPointCount(polygon, gridStepM)
+  if (points > limits.max_area_points) {
+    const fitting = Math.ceil(gridStepM * Math.sqrt(points / limits.max_area_points))
+    return `Too many positions (limit ${limits.max_area_points.toLocaleString()}). Use a grid step of at least ${fitting} m.`
+  }
+  return null
+}

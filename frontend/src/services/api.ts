@@ -1,95 +1,173 @@
-import type { FeatureCollection } from 'geojson'
+import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson'
 
-export interface CogInfo {
-  name: string
-  path: string
+export interface DatasetInfo {
+  filename: string
+  role: string | null
   crs: string | null
-  extent: number[]
-  extent_epsg4326: number[] | null
-  pixel_size_m: number
-  shape: number[]
-  nodata: number | null
+  cell_size_m: number | null
+  coverage: Polygon | MultiPolygon
+  bounds: [number, number, number, number]
 }
 
-export interface PointSightlineRequest {
-  cog_path: string
+export interface ServerLimits {
+  max_area_points: number
+  max_area_side_m: number
+}
+
+interface ViewRequest {
+  dataset: string
+  azimuth: number
+  fov: number
+  target_altitude_deg: number
+  horizon_km: number
+  radius_km: number
+  observer_height: number
+  tree_height: number
+  building_height: number
+}
+
+export interface PointRequest extends ViewRequest {
   lat: number
   lng: number
-  radius_km: number
-  azimuth: number
-  fov: number
-  observer_height: number
-  tree_height: number
-  building_height: number
-  sample_step_m?: number
-  display_spacing_m?: number
-  ray_step_deg?: number
-  grazing_margin_m?: number
-  horizon_enabled: boolean
-  horizon_max_km?: number
+  display_spacing_m: number
 }
 
-export interface AreaSearchRequest {
-  cog_path: string
-  search_area: object // GeoJSON Polygon (WGS84)
-  radius_km: number
-  azimuth: number
-  fov: number
+export interface AreaSearchRequest extends ViewRequest {
+  search_area: Polygon
   grid_step_m: number
-  observer_height: number
-  tree_height: number
-  building_height: number
-  horizon_enabled: boolean
-  horizon_max_km?: number
+}
+
+export interface Warning {
+  code: string
+  message: string
+}
+
+/** Result fields of one position. */
+export interface ViewSummary {
+  score: number | null
+  known_fraction: number
+  mean_horizon_deg: number | null
+  worst_horizon_deg: number | null
+  worst_azimuth: number | null
+  checked_km: number
+  view_distance_km: number
+  ground_m: number | null
+  eye_m: number | null
+}
+
+export type AzimuthStatus = 'open' | 'tight' | 'blocked' | 'unknown'
+export type DotState = 'clear' | 'grazing' | 'blocked'
+
+export interface HorizonEntry {
+  azimuth: number
+  angle_deg: number | null
+  blocker_km: number
+  checked_km: number
+  status: AzimuthStatus
+}
+
+export interface DotProperties {
+  state: DotState
+  azimuth: number
+  distance_m: number
+}
+
+export interface AreaResult extends FeatureCollection<Point, ViewSummary> {
+  meta: { settings: AreaSearchRequest; count: number; warnings: Warning[] }
+}
+
+export interface PointView {
+  type: 'PointView'
+  observer: [number, number]
+  ground_m: number
+  eye_m: number
+  summary: ViewSummary
+  horizon: HorizonEntry[]
+  samples: FeatureCollection<Point, DotProperties> & { features: Feature<Point, DotProperties>[] }
+  meta: { settings: PointRequest; count: number; warnings: Warning[] }
+}
+
+export type AnalysisResult = AreaResult | PointView
+
+export type JobState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE' | 'CANCELLED'
+
+export interface JobRecord {
+  id: string
+  kind: 'point' | 'area'
+  state: JobState
+  progress: number
+  step: string
+  error: string | null
+  created_at: number
+  updated_at: number
+}
+
+export interface Submitted {
+  task_id: string
+  warnings: Warning[]
 }
 
 const API_BASE = '/api'
 
-export async function fetchCogBounds(): Promise<CogInfo[]> {
-  const res = await fetch(`${API_BASE}/viewshed/bounds`)
-  if (!res.ok) throw new Error(`Failed to fetch COG bounds: ${res.status}`)
-  const data = (await res.json()) as { cogs: CogInfo[] }
-  return data.cogs
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
 }
 
-export async function startPointSightline(params: PointSightlineRequest): Promise<{ task_id: string }> {
-  const res = await fetch(`${API_BASE}/viewshed/point`, {
+/** FastAPI's ``detail``: a message, or a list of validation errors. */
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === 'string') return detail
+  if (!Array.isArray(detail)) return null
+  return detail
+    .map((item: { loc?: unknown[]; msg?: string }) => {
+      const field = item.loc?.filter((part) => part !== 'body').join('.')
+      return field ? `${field}: ${item.msg}` : item.msg
+    })
+    .join('; ')
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, init)
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null
+    throw new ApiError(
+      detailMessage(body?.detail) ?? `Request failed: ${response.status}`,
+      response.status,
+    )
+  }
+  return (await response.json()) as T
+}
+
+const post = <T>(path: string, body?: object) =>
+  request<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
+    body: body && JSON.stringify(body),
   })
-  if (!res.ok) throw new Error(`Failed to start point sightline: ${res.status}`)
-  return (await res.json()) as { task_id: string }
-}
 
-export async function startAreaSearch(params: AreaSearchRequest): Promise<{ task_id: string }> {
-  const res = await fetch(`${API_BASE}/viewshed/area-search`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params),
-  })
-  if (!res.ok) throw new Error(`Failed to start area search: ${res.status}`)
-  return (await res.json()) as { task_id: string }
-}
+export const fetchDatasets = () =>
+  request<{ datasets: DatasetInfo[]; limits?: ServerLimits }>('/viewshed/datasets')
 
-export async function fetchTaskResult(taskId: string): Promise<FeatureCollection | { samples?: FeatureCollection; [key: string]: unknown }> {
-  const res = await fetch(`${API_BASE}/viewshed/result/${taskId}`)
-  if (!res.ok) throw new Error(`Failed to fetch result: ${res.status}`)
-  return (await res.json()) as FeatureCollection | { samples?: FeatureCollection; [key: string]: unknown }
-}
+export const startPointView = (params: PointRequest) => post<Submitted>('/viewshed/point', params)
 
-export async function cancelViewshed(taskId: string): Promise<void> {
-  await fetch(`${API_BASE}/viewshed/cancel/${taskId}`, { method: 'POST' })
-}
+export const startAreaSearch = (params: AreaSearchRequest) =>
+  post<Submitted>('/viewshed/area-search', params)
 
-export interface TaskStatus {
-  state: string
-  error: string | null
-}
+export const fetchResult = (taskId: string) =>
+  request<AnalysisResult>(`/viewshed/result/${taskId}`)
 
-/** Poll the current Celery state of a task (e.g. PENDING / STARTED / SUCCESS / FAILURE / REVOKED). */
-export async function getTaskStatus(taskId: string): Promise<TaskStatus> {
-  const res = await fetch(`${API_BASE}/viewshed/status/${taskId}`)
-  if (!res.ok) throw new Error(`Failed to fetch task status: ${res.status}`)
-  return (await res.json()) as TaskStatus
-}
+export const fetchJob = (taskId: string) => request<JobRecord>(`/viewshed/status/${taskId}`)
+
+export const cancelJob = (taskId: string) => post<JobRecord>(`/viewshed/cancel/${taskId}`)
+
+export const fetchElevation = (lng: number, lat: number, dataset: string) =>
+  request<{ elevation: number | null }>(
+    `/viewshed/elevation?lng=${lng}&lat=${lat}&dataset=${encodeURIComponent(dataset)}`,
+  )
+
+export const terrainTileUrl = (dataset: string) =>
+  `${API_BASE}/viewshed/terrain/${encodeURIComponent(dataset)}/{z}/{x}/{y}.png`

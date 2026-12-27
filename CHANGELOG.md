@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.2.0] - 2026-12-27
+Correct data import and coverage (audit plan 02).
+
+**After updating, import your data again** (elevation `.tif`/`.vrt` and `.pbf`):
+- The old COG still contains unmarked zeros and `-9999` cells.
+- Old obstacle rows have no source file. They are **deleted** by the next `.pbf` import.
+- All previously stored obstacle heights are reset to unknown, because they were import defaults.
+- The database now lives in `data/postgres_data/data`. To keep an existing database, export it
+  with `pg_dump` before updating.
+
+### Fixed
+- A terrain window reaching past the edge of the raster no longer shifts the terrain.
+- Missing elevation is no longer read as ground at 0 m or -9999 m.
+- The database survives `docker compose down`.
+- Importing the same `.pbf` twice no longer duplicates rows, and multi-part buildings no longer
+  make the import fail. A failed import changes nothing, and errors are no longer hidden.
+- Buildings inside forests no longer add both heights, and areas no longer grow by up to one cell.
+- Cell lookup uses the containing cell instead of rounding to the next one.
+- Cached horizon profiles are no longer reused after a raster is imported again.
+- `POST /ingest/start` only accepts names returned by `/ingest/scan`.
+
+### Added
+- Elevation import: CRS, `nodata` and `role` options, reprojection of rasters in degrees, block-wise
+  processing, and replacement of the old file only after success.
+- Import of scrub, tree rows, hedges and single trees.
+- Heights from OSM `height` and `building:levels`. The tree and building sliders now apply only to
+  objects without a known height.
+- `datasets` table with coverage outlines, `GET /ingest/datasets`, and obstacle coverage warnings
+  (returned by the viewshed API in a later release).
+- Database tests against a temporary PostGIS in CI (marker `db`).
+
 ## [0.1.12] - 2026-08-09
 Unified point & area viewshed scoring, a 360° panoramic toggle, and bug fixes for the
 overlay rendering and the Celery area-search task. Both analysis modes now produce the

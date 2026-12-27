@@ -1,23 +1,59 @@
+from datetime import datetime
+
 from geoalchemy2 import Geometry
-from sqlalchemy import Integer, String
+from geoalchemy2.shape import from_shape
+from sqlalchemy import BigInteger, DateTime, Float, Integer, String, func
+from sqlalchemy.dialects.postgresql import JSONB, REAL, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 
 
-class Building(Base):
+class _OsmObstacle:
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    # NULL means unknown: the request's default height applies.
+    estimated_height: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    source_file: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    osm_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    osm_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=True))
+
+
+class Building(_OsmObstacle, Base):
     __tablename__ = "buildings"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str | None] = mapped_column(String, nullable=True)
-    estimated_height: Mapped[int] = mapped_column(Integer, default=10)
-    geom = mapped_column(Geometry("POLYGON", srid=4326, spatial_index=True))
 
+class Forest(_OsmObstacle, Base):
+    """All vegetation; ``kind`` is forest, scrub, tree_row, tree or hedge."""
 
-class Forest(Base):
     __tablename__ = "forests"
 
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class Dataset(Base):
+    __tablename__ = "datasets"
+
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str | None] = mapped_column(String, nullable=True)
-    estimated_height: Mapped[int] = mapped_column(Integer, default=30)
-    geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=True))
+    filename: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)  # elevation | obstacles
+    role: Mapped[str | None] = mapped_column(String, nullable=True)  # detail | far
+    crs: Mapped[str | None] = mapped_column(String, nullable=True)
+    cell_size_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    coverage = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=True))
+    stats: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+def upsert_dataset(connection, *, filename: str, coverage, **values) -> None:
+    """Insert or replace the ``datasets`` row for ``filename``."""
+    values["coverage"] = from_shape(coverage, srid=4326)
+    statement = insert(Dataset).values(filename=filename, **values)
+    connection.execute(
+        statement.on_conflict_do_update(
+            index_elements=[Dataset.filename], set_={**values, "imported_at": func.now()}
+        )
+    )

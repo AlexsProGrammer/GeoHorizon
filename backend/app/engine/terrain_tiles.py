@@ -15,28 +15,18 @@ from pathlib import Path
 import numpy as np
 import rasterio
 from PIL import Image
-from pyproj import CRS
 from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject
+from app.engine.geo import resolve_crs
 
 __all__ = ["render_terrain_tile"]
 
-FALLBACK_CRS_EPSG = 25832
 WORLD_MERCADOR = 20037508.342789244
 MAX_TILE_ZOOM = 15
 TILE_SIZE = 256
 NODATA_ELEV = -9999.0
 CACHE_MAXAGE_SECONDS = 7 * 24 * 3600  # drop stale cache entries after a week
-
-
-def _resolve_crs(crs) -> CRS:
-    if crs is not None:
-        try:
-            return CRS.from_user_input(crs)
-        except Exception:
-            pass
-    return CRS.from_epsg(FALLBACK_CRS_EPSG)
 
 
 def _tile_mercator_bounds(x: int, y: int, z: int) -> tuple[float, float, float, float]:
@@ -105,7 +95,7 @@ def render_terrain_tile(cog_path: str, x: int, y: int, z: int, cache_dir: str | 
 
     try:
         with rasterio.open(cog_path) as src:
-            src_crs = _resolve_crs(src.crs)
+            src_crs = resolve_crs(src.crs)
             dst = np.empty((TILE_SIZE, TILE_SIZE), dtype=np.float32)
             reproject(
                 source=rasterio.band(src, 1),
@@ -121,6 +111,8 @@ def render_terrain_tile(cog_path: str, x: int, y: int, z: int, cache_dir: str | 
     except Exception:
         return None
 
+    # Draw missing data flat at 0 m instead of as a pit at -10 000 m.
+    dst[dst <= NODATA_ELEV] = 0.0
     rgb = _encode_mapbox(dst)
     png_bytes = _to_png(rgb)
 

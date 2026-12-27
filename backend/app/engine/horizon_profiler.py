@@ -17,7 +17,8 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
-from pyproj import CRS, Transformer
+from pyproj import Transformer
+from app.engine.geo import resolve_crs
 
 __all__ = [
     "HorizonProfile",
@@ -30,7 +31,6 @@ __all__ = [
     "DEFAULT_HORIZON_PASS_THRESHOLD",
 ]
 
-FALLBACK_CRS_EPSG = 25832
 EARTH_RADIUS_M = 6371000.0
 DEFAULT_MAX_DISTANCE_KM = 100.0
 DEFAULT_SAMPLE_SPACING_M = 100.0
@@ -69,15 +69,6 @@ class HorizonProfile:
         self.suffix_max = np.fmax.accumulate(self.elevation[::-1])[::-1]
 
 
-def _resolve_crs(crs) -> CRS:
-    if crs is not None:
-        try:
-            return CRS.from_user_input(crs)
-        except Exception:
-            pass
-    return CRS.from_epsg(FALLBACK_CRS_EPSG)
-
-
 def ray_azimuths(azimuth: float, fov: float, num_rays: int | None = None) -> list[float]:
     """Directions (map bearing, degrees) used for the horizon sweep.
 
@@ -94,7 +85,7 @@ def ray_azimuths(azimuth: float, fov: float, num_rays: int | None = None) -> lis
 
 
 def _cache_key(cog_path: str, azimuth: float, max_km: float, spacing_m: float) -> str:
-    raw = f"{cog_path}:{azimuth:.4f}:{max_km:.2f}:{spacing_m:.2f}"
+    raw = f"{cog_path}:{os.path.getmtime(cog_path)}:{azimuth:.4f}:{max_km:.2f}:{spacing_m:.2f}"
     return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
@@ -157,7 +148,7 @@ def compute_horizon_profiles(
         return profiles
 
     with rasterio.open(cog_path) as src:
-        src_crs = _resolve_crs(src.crs)
+        src_crs = resolve_crs(src.crs)
         transformer = Transformer.from_crs("EPSG:4326", src_crs, always_xy=True)
         cx, cy = transformer.transform(center_latlng[1], center_latlng[0])
 

@@ -14,12 +14,23 @@ jobs:
       - name: Build backend image
         run: docker build -f docker/backend.Dockerfile -t geohorizon-backend .
 
-      - name: Run backend unit tests
-        # Fast unit tests. The `external` marker covers the WhiteboxTools
-        # cross-checks, which download the binary on first use. `realdata` tests
-        # need the local DEM, which is not in the repository.
+      - name: Start a temporary PostGIS
+        run: |
+          docker network create test-net
+          docker run -d --name test-db --network test-net \
+            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=test \
+            postgis/postgis:15-3.4
+          # TCP only answers after the image's init restart.
+          timeout 120 sh -c 'until docker exec test-db pg_isready -h 127.0.0.1 -U test; do sleep 2; done'
+
+      - name: Run backend tests
+        # The `external` marker covers the WhiteboxTools cross-checks, which
+        # download the binary on first use. `realdata` tests need the local DEM,
+        # which is not in the repository.
         run: >
-          docker run --rm geohorizon-backend
+          docker run --rm --network test-net
+          -e TEST_DATABASE_URL=postgresql://test:test@test-db:5432/test
+          geohorizon-backend
           pytest -m "not external and not realdata" -q
 
       - name: Benchmark area search (NumPy vs WhiteboxTools)

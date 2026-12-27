@@ -20,6 +20,7 @@ from app.engine.area_search import (
     resolve_engine,
 )
 from app.engine.dsm_builder import build_dsm, crop_dem_window, fetch_obstacles, get_bounding_box
+from app.engine.geo import OutsideDatasetError, rowcol
 from app.engine.overlay import visibility_overlay_png
 from app.engine.pipeline import run_viewshed_pipeline
 from app.engine.sightlines import cast_sightlines
@@ -461,6 +462,11 @@ def run_point_sightlines_task(self, params: dict):
 
         transformer = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
         obs_x, obs_y = transformer.transform(params["lng"], params["lat"])
+        row, col = rowcol(transform, obs_x, obs_y)
+        if not (0 <= row < dem_array.shape[0] and 0 <= col < dem_array.shape[1]) or math.isnan(
+            dem_array[row, col]
+        ):
+            raise OutsideDatasetError("The observer position has no elevation data.")
         bbox_polygon = __import__("shapely.geometry").geometry.box(*bbox)
         bbox_polygon = __import__("shapely.ops").ops.transform(
             Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform, bbox_polygon
@@ -468,14 +474,14 @@ def run_point_sightlines_task(self, params: dict):
         buildings_gdf, forests_gdf = fetch_obstacles(session, bbox_polygon)
 
         progress("BUILDING_DSM", 35, "Overlaying terrain and obstacles")
-        dsm = build_dsm(
+        dsm, _ = build_dsm(
             dem_array,
             transform,
             buildings_gdf,
             forests_gdf,
             crs=crs,
-            tree_height_override=params.get("tree_height", 30.0),
-            building_height_override=params.get("building_height", 15.0),
+            tree_height=params.get("tree_height", 30.0),
+            building_height=params.get("building_height", 15.0),
         )
 
         progress("CASTING_RAYS", 65, "Casting sightlines from observer")
@@ -495,8 +501,7 @@ def run_point_sightlines_task(self, params: dict):
             grazing_margin_m=float(params.get("grazing_margin_m", 2.0)),
         )
 
-        observer_ground = float(dem_array[round((obs_y - transform.f) / transform.e), round((obs_x - transform.c) / transform.a)])
-        observer_ground = float(__import__("numpy").nan_to_num(observer_ground))
+        observer_ground = float(dem_array[rowcol(transform, obs_x, obs_y)])
 
         sample_features = []
         for az, distance, state, clearance in zip(

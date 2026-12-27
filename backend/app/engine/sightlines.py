@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from pyproj import CRS
+
+from app.engine.geo import rowcol
 
 __all__ = [
     "OBSERVER_HEIGHT_DEFAULT",
@@ -66,20 +67,8 @@ class SightlineResult:
     stats: dict[str, float] = field(default_factory=lambda: {"clear_fraction": 0.0, "grazing_fraction": 0.0, "blocked_fraction": 0.0, "mean_clearance_m": 0.0})
 
 
-def _resolved_crs(crs: Any | None) -> CRS:
-    if crs is not None:
-        try:
-            return CRS.from_user_input(crs)
-        except Exception:
-            pass
-    return CRS.from_epsg(25832)
-
-
 def _sample_dem_elevation(dem: np.ndarray, transform, x: float, y: float) -> float:
-    inv = ~transform
-    col, row = inv * (x, y)
-    r = int(round(row))
-    c = int(round(col))
+    r, c = rowcol(transform, x, y)
     r = max(0, min(dem.shape[0] - 1, r))
     c = max(0, min(dem.shape[1] - 1, c))
     return float(dem[r, c])

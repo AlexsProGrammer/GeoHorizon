@@ -31,6 +31,7 @@ from app.engine.dsm_builder import (
     crop_dem_window,
     fetch_obstacles,
 )
+from app.engine.geo import resolve_crs, rowcol
 from app.engine.horizon_profiler import (
     HorizonProfile,
     compute_horizon_profiles,
@@ -51,7 +52,6 @@ __all__ = [
     "resolve_engine",
 ]
 
-FALLBACK_CRS_EPSG = 25832
 DEFAULT_VIEWSHED_ENGINE = "numpy"
 
 
@@ -63,16 +63,6 @@ def resolve_engine(engine: str | None = None) -> str:
     if choice in ("whitebox", "wbt"):
         return "whitebox"
     return DEFAULT_VIEWSHED_ENGINE
-
-
-def _resolve_crs(crs) -> CRS:
-    """Return ``crs`` if it is a valid pyproj CRS, else the configured fallback."""
-    if crs is not None:
-        try:
-            return CRS.from_user_input(crs)
-        except Exception:
-            pass
-    return CRS.from_epsg(FALLBACK_CRS_EPSG)
 
 
 def _to_crs(polygon, src_crs):
@@ -178,10 +168,16 @@ def score_viewshed_panoramic(
 
 def _dem_elevation(dem_array: np.ndarray, transform, x: float, y: float) -> float:
     """Sample the DEM (MSL) at a projected point (x, y)."""
-    col, row = ~transform * (x, y)
-    row_i = min(max(int(round(row)), 0), dem_array.shape[0] - 1)
-    col_i = min(max(int(round(col)), 0), dem_array.shape[1] - 1)
+    row, col = rowcol(transform, x, y)
+    row_i = min(max(row, 0), dem_array.shape[0] - 1)
+    col_i = min(max(col, 0), dem_array.shape[1] - 1)
     return float(dem_array[row_i, col_i])
+
+
+def _has_terrain(dem_array: np.ndarray, transform, x: float, y: float) -> bool:
+    row, col = rowcol(transform, x, y)
+    inside = 0 <= row < dem_array.shape[0] and 0 <= col < dem_array.shape[1]
+    return inside and bool(np.isfinite(dem_array[row, col]))
 
 
 def _serialize_profiles(profiles: dict) -> dict:
@@ -230,7 +226,7 @@ def prepare_area_search(
     with rasterio.open(cog_path) as src:
         src_crs = src.crs
         pixel_size = abs(src.transform.a)
-    src_crs = _resolve_crs(src_crs)
+    src_crs = resolve_crs(src_crs)
 
     search_polygon_4326 = shape_from_geojson(search_area_geojson)
     search_polygon = _to_crs(search_polygon_4326, src_crs)
@@ -240,23 +236,28 @@ def prepare_area_search(
     bbox = (minx - half, miny - half, maxx + half, maxy + half)
 
     dem_array, transform, crs = crop_dem_window(cog_path, bbox)
-    crs = _resolve_crs(crs)
+    crs = resolve_crs(crs)
 
     bbox_polygon = _to_epsg4326(box(*bbox), crs)
     buildings_gdf, forests_gdf = fetch_obstacles(db_session, bbox_polygon)
 
     _emit("BUILDING_DSM", 15, "Building digital surface model")
-    dsm = build_dsm(
+    dsm, _ = build_dsm(
         dem_array,
         transform,
         buildings_gdf,
         forests_gdf,
         crs=crs,
-        tree_height_override=tree_height,
-        building_height_override=building_height,
+        tree_height=tree_height,
+        building_height=building_height,
     )
 
-    points = sample_grid_points(search_polygon, grid_step_m)
+    # Positions without terrain data cannot be scored.
+    points = [
+        (x, y)
+        for x, y in sample_grid_points(search_polygon, grid_step_m)
+        if _has_terrain(dem_array, transform, x, y)
+    ]
     total = len(points)
     if total == 0:
         return {
@@ -442,8 +443,7 @@ def _score_point_cropped(
     sector_count: int = 12,
 ) -> tuple[float, list[float]]:
     """Score one observer using a clipped window, bare DEM grounding, and 1/d weighting."""
-    col, row = ~transform * (x, y)
-    row_i, col_i = int(round(row)), int(round(col))
+    row_i, col_i = rowcol(transform, x, y)
     windows = _stencil_windows(dsm.shape, radius, row_i, col_i)
     if windows is None:
         return 0.0, [0.0] * sector_count

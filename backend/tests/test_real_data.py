@@ -86,7 +86,6 @@ def test_known_open_view_to_the_west():
     assert scored["score"] == 1.0
 
 
-@pytest.mark.xfail(strict=True, reason="C6: window past the edge shifts the terrain (plan 02)")
 def test_ground_height_near_the_west_edge():
     with rasterio.open(DEM) as src:
         # A cell centre 1.5 km inside the west edge, so a 10 km window sticks out.

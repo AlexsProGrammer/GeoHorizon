@@ -1,9 +1,17 @@
 from pathlib import Path
+from typing import Literal
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException
+from geoalchemy2.shape import to_shape
 from pydantic import BaseModel
+from pyproj import CRS
+from pyproj.exceptions import CRSError
+from shapely.geometry import mapping
+from sqlalchemy import select
 
+from app.core.db import SessionLocal
+from app.models.gis import Dataset
 from app.worker import celery_app
 from app.worker.ingestion_tasks import (
     SUPPORTED_EXTS,
@@ -18,49 +26,76 @@ router = APIRouter(prefix="/ingest", tags=["ingest"])
 
 class StartIngestRequest(BaseModel):
     filename: str
+    # Elevation files only.
+    crs: str | None = None
+    nodata: float | None = None
+    role: Literal["detail", "far"] | None = None
 
 
 def _classify(name: str) -> str:
-    suffix = Path(name).suffix.lower()
-    if suffix in (".tif", ".vrt"):
-        return "raster"
-    if suffix == ".pbf":
-        return "vector"
-    raise HTTPException(status_code=400, detail=f"Unsupported file type: {name}")
+    return "vector" if Path(name).suffix.lower() == ".pbf" else "raster"
+
+
+def _importable() -> list[Path]:
+    return [
+        path
+        for path in sorted(IMPORT_DIR.iterdir())
+        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTS
+    ]
 
 
 @router.get("/scan")
 async def scan():
-    files = []
-    for path in sorted(IMPORT_DIR.iterdir()):
-        if not path.is_file() or path.suffix.lower() not in SUPPORTED_EXTS:
-            continue
-        files.append(
-            {
-                "name": path.name,
-                "type": _classify(path.name),
-                "size": path.stat().st_size,
-            }
-        )
-    return {"files": files}
+    return {
+        "files": [
+            {"name": path.name, "type": _classify(path.name), "size": path.stat().st_size}
+            for path in _importable()
+        ]
+    }
 
 
 @router.post("/start")
 async def start(payload: StartIngestRequest):
-    filename = payload.filename
-    path = IMPORT_DIR / filename
+    # Matching against the scanned names rejects any path such as "../x.tif".
+    path = next((p for p in _importable() if p.name == payload.filename), None)
+    if path is None:
+        raise HTTPException(status_code=404, detail=f"File not found: {payload.filename}")
 
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail=f"File not found: {filename}")
-
-    file_type = _classify(filename)
-
+    file_type = _classify(path.name)
     if file_type == "raster":
-        task = process_elevation_file.delay(str(path))
+        if payload.crs is not None:
+            try:
+                CRS.from_user_input(payload.crs)
+            except CRSError:
+                raise HTTPException(status_code=400, detail=f"Unknown CRS: {payload.crs}")
+        task = process_elevation_file.delay(
+            str(path), crs=payload.crs, nodata=payload.nodata, role=payload.role
+        )
     else:
         task = process_vector_file.delay(str(path))
 
     return {"task_id": task.id, "type": file_type}
+
+
+@router.get("/datasets")
+def datasets():
+    with SessionLocal() as session:
+        rows = session.execute(select(Dataset).order_by(Dataset.filename)).scalars().all()
+        return {
+            "datasets": [
+                {
+                    "filename": row.filename,
+                    "kind": row.kind,
+                    "role": row.role,
+                    "crs": row.crs,
+                    "cell_size_m": row.cell_size_m,
+                    "coverage": mapping(to_shape(row.coverage)),
+                    "stats": row.stats,
+                    "imported_at": row.imported_at.isoformat(),
+                }
+                for row in rows
+            ]
+        }
 
 
 @router.get("/status/{task_id}")

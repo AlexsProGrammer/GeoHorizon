@@ -128,8 +128,8 @@ def _prepare(
     c0 = float(observer_coords[1])
     if not (0.0 <= r0 < h and 0.0 <= c0 < w):
         return None, vis
-    ro = int(round(r0))
-    co = int(round(c0))
+    ro = math.floor(r0)
+    co = math.floor(c0)
     return (dem, ro, co, float(dem[ro, co]) + observer_height_m), vis
 
 
@@ -278,8 +278,8 @@ def reference_viewshed_numpy(
     c0 = float(observer_coords[1])
     if not (0.0 <= r0 < h and 0.0 <= c0 < w):
         return vis
-    ro = int(round(r0))
-    co = int(round(c0))
+    ro = math.floor(r0)
+    co = math.floor(c0)
     eye = float(dem[ro, co]) + observer_height_m
 
     # slope per cell about the observer (used for axes and quadrant rows)
@@ -293,26 +293,26 @@ def reference_viewshed_numpy(
     if ro > 0:
         pts = np.arange(ro - 1, -1, -1)
         s = s_full[pts, co]
-        run = np.maximum.accumulate(s)
+        run = np.fmax.accumulate(s)
         slope[pts, co] = run
         vis[pts, co] = s > np.concatenate([[-np.inf], run[:-1]])
     if ro + 1 < h:
         pts = np.arange(ro + 1, h)
         s = s_full[pts, co]
-        run = np.maximum.accumulate(s)
+        run = np.fmax.accumulate(s)
         slope[pts, co] = run
         vis[pts, co] = s > np.concatenate([[-np.inf], run[:-1]])
     # west / east along row `ro`
     if co > 0:
         pts = np.arange(co - 1, -1, -1)
         s = s_full[ro, pts]
-        run = np.maximum.accumulate(s)
+        run = np.fmax.accumulate(s)
         slope[ro, pts] = run
         vis[ro, pts] = s > np.concatenate([[-np.inf], run[:-1]])
     if co + 1 < w:
         pts = np.arange(co + 1, w)
         s = s_full[ro, pts]
-        run = np.maximum.accumulate(s)
+        run = np.fmax.accumulate(s)
         slope[ro, pts] = run
         vis[ro, pts] = s > np.concatenate([[-np.inf], run[:-1]])
 
@@ -325,11 +325,11 @@ def reference_viewshed_numpy(
             up = slope[r - rsgn, c]
             s = s_full[r, c]
             seed = slope[r, co]  # nearer axis value carried at this row
-            vals = np.maximum(s, up)
+            vals = np.fmax(s, up)
             seeded = np.empty(vals.size + 1, dtype=WORK_DTYPE)
             seeded[0] = seed
             seeded[1:] = vals
-            running = np.maximum.accumulate(seeded)
+            running = np.fmax.accumulate(seeded)
             ref_in = running[:-1]
             vis[r, c] = (s > ref_in)
             slope[r, c] = running[1:]

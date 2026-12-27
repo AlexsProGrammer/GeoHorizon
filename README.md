@@ -1,6 +1,6 @@
 # GeoHorizon: Local GIS Viewshed & Line-of-Sight Analyzer
 
-Version 0.1.12
+Version 0.2.0
 
 An offline-first, high-performance, and DSGVO-compliant web application for calculating highly accurate viewsheds. Originally designed to find the perfect sunset viewpoints by combining base elevation data (DEM) with environmental obstacles (trees, buildings).
 
@@ -161,8 +161,8 @@ The backend automatically watches `/data/import/` for new datasets. The flow is 
 
 1. **Scan** lists every loadable file in `/data/import/` and classifies it as `raster` (`.tif`/`.vrt`) or `vector` (`.pbf`).
 2. **Start** dispatches the matching background Celery task:
-   - **Raster** → converted to a Cloud Optimized GeoTIFF (COG) with DEFLATE compression and internal overviews, written to `/data/processed/`.
-   - **Vector** → parsed offline with Pyrosm; buildings and forests (OSM `natural=wood` / `landuse=forest`) are written to PostGIS with GiST spatial indexes and default estimated heights (10m buildings, 30m forests).
+   - **Raster** → a float32 Cloud Optimized GeoTIFF in `/data/processed/`, in a projected CRS with metres (rasters in degrees are reprojected to UTM). Missing cells are set to `-9999`: the declared nodata value, `-9999`, NaN and values below -500 m or above 9000 m. Exact zeros also count as missing when the file declares no nodata, more than 1% of its cells are 0 and the other ground starts above 10 m. The old file is replaced only after a successful import.
+   - **Vector** → buildings, forests, scrub, tree rows, hedges and single trees are written to PostGIS. Heights come from `height` or `building:levels` where OSM has them, plus fixed values for scrub (4 m), hedges (2 m), trees (12 m) and tree rows (15 m). Other heights stay unknown and use the request's defaults. Importing a file again replaces its earlier rows in one transaction.
 3. **Status** polls the task until it reaches `SUCCESS` or `FAILURE`.
 
 Both tasks run asynchronously in the `worker` container, so large files never block the API.
@@ -189,7 +189,18 @@ Starts processing a single file. Requires the filename exactly as returned by `s
 
 **Request body:** `{ "filename": "monaco.pbf" }`
 
+Optional fields for elevation files:
+
+| Field | Meaning |
+|-------|---------|
+| `crs` | Coordinate system, e.g. `EPSG:25832`. Required when the file has none. |
+| `nodata` | An extra value that marks missing cells. Giving it also keeps zeros, as coastal data needs (e.g. `-9999`). |
+| `role` | `detail` or `far`. Default: `detail` below 20 m cell size, otherwise `far`. |
+
 **Response:** `{ "task_id": "8e3f…", "type": "vector" }`
+
+### `GET /api/ingest/datasets`
+Lists the imported datasets with kind, role, CRS, cell size, coverage outline (GeoJSON) and statistics.
 
 ### `GET /api/ingest/status/{task_id}`
 Returns the current state of a started task.
@@ -211,7 +222,7 @@ The viewshed engine (`backend/app/engine/`) computes high-accuracy line-of-sight
 
 1. **Bounding Box** — `get_bounding_box(lat, lng, radius_km, src_crs)` transforms the observer from WGS84 (EPSG:4326) into the DEM's projected CRS via `pyproj` and derives a square coverage box.
 2. **COG Window Read** — `crop_dem_window(cog_path, bbox)` reads only the needed elevation window with `rasterio.windows.from_bounds()`, keeping RAM usage constant regardless of DEM size.
-3. **Obstacle Overlay** — `fetch_obstacles(db, bbox)` runs `ST_Intersects` queries against the `buildings` and `forests` tables; `build_dsm(...)` rasterizes them into height masks and adds them to the DEM: `dsm = dem + tree_mask + building_mask`.
+3. **Obstacle Overlay** — `fetch_obstacles(db, bbox)` runs `ST_Intersects` queries against the `buildings` and `forests` tables; `build_dsm(...)` rasterizes them into height masks and adds them to the DEM: `dsm = dem + max(vegetation, building)`.
 4. **Viewshed** — by default `numpy_viewshed(...)` computes the visibility mask in-memory (no external process, no disk I/O); the legacy path uses `calculate_viewshed(dsm, ...)`, which exports the DSM as a temporary GeoTIFF, runs WhiteboxTools' multi-core `viewshed`, and reads back the binary visibility raster (1 = visible, 0 = blocked). WhiteboxTools is selected with `VIEWSHED_ENGINE=whitebox`.
 5. **Directional Cone** — `create_directional_mask(...)` keeps only cells inside the `[azimuth ± FOV/2]` wedge and within the radius, cutting computation dramatically vs. a 360° sweep. Its meshgrid geometry is precomputed once per DSM and reused across all points.
 
@@ -370,6 +381,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full history. Highlights:
 
 - **0.1.11** — Area-search performance overhaul: a fast in-memory NumPy viewshed replaced per-point WhiteboxTools + disk I/O, the DSM and horizon profiles are built once and shared, grid points run in parallel across Celery workers, the cone-filter meshgrid is precomputed, and the grid-step slider shows a live point-count estimate. `python -m app.benchmark` validates the speedup and a CI workflow asserts >=4×.
 - **0.1.12** — Unified point & area modes (both return scored GeoJSON; point mode scores a circular area around the observer), a 360°/Directional view-direction toggle with discrete panoramic scoring, removed the fading/drifting Deck.gl green mask (all results are now native MapLibre layers glued to the 3D terrain), and fixed the area-search Celery task (chord-based merge, no more `result.get()` crash or premature DSM deletion).
+- **0.2.0** — Correct data import: missing elevation cells are marked, windows at the data edge are no longer shifted, OSM import is complete and repeatable with real heights, datasets and their coverage are recorded, and the database volume now persists.
 - **0.1.10** — Bug fixes: corrected the terrain-RGB encoding, made hover elevation read the absolute DEM height from the COG directly, busted stale terrain tiles, converted interactive overlays to native MapLibre vector layers, fixed map/hover lag (lazy Deck.gl overlay + skip hover queries while moving), and raised the 3D camera `maxPitch` to 85° so you can get a near-ground view without clipping.
 - **0.1.9** — 3D terrain (terrain-RGB tiles + MapLibre `setTerrain`), z-fighting fix via shared depth buffer, a clickable north-resetting compass, and a mouse-hover tooltip with coordinates, elevation, and OSM feature labels.
 - **0.1.8** — Long-Range Horizon Check: an optional 100 km ray-cast detects distant mountains blocking the view. Profiles are Earth-curvature-corrected and cached per direction (`/data/processed/horizon_cache/`), then reused across all area-search points; a "Horizon check" toggle feeds into the area score (`local × horizon`).

@@ -39,7 +39,8 @@ def write_dsm(path: str, array: np.ndarray, transform, crs) -> None:
         crs=crs,
         transform=transform,
     ) as dst:
-        dst.write(array, 1)
+        # WhiteboxTools cannot read NaN.
+        dst.write(np.nan_to_num(array), 1)
 
 
 def _write_station_shapefile(path: str, observer_coords: tuple, crs) -> None:

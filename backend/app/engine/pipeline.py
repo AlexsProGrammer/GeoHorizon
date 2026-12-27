@@ -21,6 +21,7 @@ from app.engine.dsm_builder import (
     fetch_obstacles,
     get_bounding_box,
 )
+from app.engine.geo import resolve_crs, rowcol
 from app.engine.horizon_profiler import (
     compute_horizon_profiles,
     horizon_fraction,
@@ -32,21 +33,6 @@ from app.engine.numpy_viewshed import numpy_viewshed
 from app.engine.viewshed import OBSERVER_HEIGHT_DEFAULT, calculate_viewshed
 
 __all__ = ["run_viewshed_pipeline"]
-
-# The bundled Bavarian DEM (DGM) is a Cloud Optimized GeoTIFF in
-# ETRS89 / UTM zone 32N. The merged source raster was created without an
-# embedded CRS, so we fall back to this when the GeoTIFF declares none.
-FALLBACK_CRS_EPSG = 25832
-
-
-def _resolve_crs(crs) -> CRS:
-    """Return ``crs`` if it is a valid pyproj CRS, else the configured fallback."""
-    if crs is not None:
-        try:
-            return CRS.from_user_input(crs)
-        except Exception:
-            pass
-    return CRS.from_epsg(FALLBACK_CRS_EPSG)
 
 
 def _to_epsg4326(polygon, src_crs):
@@ -87,13 +73,13 @@ def run_viewshed_pipeline(
         src_crs = src.crs
         pixel_size = abs(src.transform.a)
 
-    # The COG may lack an embedded CRS (see FALLBACK_CRS_EPSG); resolve it so
+    # The COG may lack an embedded CRS (old imports); resolve it so
     # the transformer and reprojections below never receive an empty CRS.
-    src_crs = _resolve_crs(src_crs)
+    src_crs = resolve_crs(src_crs)
 
     bbox = get_bounding_box(lat, lng, radius_km, src_crs)
     dem_array, transform, crs = crop_dem_window(cog_path, bbox)
-    crs = _resolve_crs(crs)
+    crs = resolve_crs(crs)
 
     # Observer position in the DEM's native CRS.
     transformer = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
@@ -103,14 +89,14 @@ def run_viewshed_pipeline(
     buildings_gdf, forests_gdf = fetch_obstacles(db_session, bbox_polygon)
 
     _emit("BUILDING_DSM", 30, "Overlaying obstacles")
-    dsm = build_dsm(
+    dsm, _ = build_dsm(
         dem_array,
         transform,
         buildings_gdf,
         forests_gdf,
         crs=crs,
-        tree_height_override=tree_height,
-        building_height_override=building_height,
+        tree_height=tree_height,
+        building_height=building_height,
     )
 
     _emit("COMPUTING_VIEWSHED", 60, "Computing line of sight")
@@ -159,9 +145,9 @@ def run_viewshed_pipeline(
             cache_dir=horizon_cache_dir,
         )
         origin = profiles[rays[0]]
-        col, row = ~transform * (obs_x, obs_y)
-        row_i = min(max(int(round(row)), 0), dem_array.shape[0] - 1)
-        col_i = min(max(int(round(col)), 0), dem_array.shape[1] - 1)
+        row, col = rowcol(transform, obs_x, obs_y)
+        row_i = min(max(row, 0), dem_array.shape[0] - 1)
+        col_i = min(max(col, 0), dem_array.shape[1] - 1)
         eye_altitude = float(dem_array[row_i, col_i]) + observer_height
         clear = 0
         for ray_az in rays:

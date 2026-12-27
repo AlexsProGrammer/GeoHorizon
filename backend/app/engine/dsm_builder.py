@@ -6,14 +6,19 @@ overlays PostGIS obstacle geometries (buildings + forests) onto the terrain.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import rasterio
-from pyproj import CRS, Transformer
+from pyproj import Transformer
 from rasterio import features
-from rasterio.windows import Window, from_bounds, transform
+from rasterio.windows import Window, from_bounds
+from rasterio.windows import transform as window_transform
+
+from app.engine.geo import OutsideDatasetError, resolve_crs
 
 __all__ = [
     "get_bounding_box",
@@ -24,10 +29,8 @@ __all__ = [
 
 FOREST_DEFAULT_HEIGHT = 30.0
 BUILDING_DEFAULT_HEIGHT = 15.0
-
-# Fallback projected CRS when a DEM sources declares no coordinate system.
-# The bundled Bavarian DEM is ETRS89 / UTM zone 32N.
-FALLBACK_CRS_EPSG = 25832
+# Narrow shapes: they would mostly miss every cell centre without all_touched.
+THIN_KINDS = ("tree", "tree_row", "hedge")
 
 
 def get_bounding_box(lat: float, lng: float, radius_km: float, src_crs) -> tuple:
@@ -37,9 +40,7 @@ def get_bounding_box(lat: float, lng: float, radius_km: float, src_crs) -> tuple
     into the DEM's native projected CRS before deriving the box. If ``src_crs``
     is missing/empty the configured fallback (EPSG:25832) is used.
     """
-    if src_crs is None:
-        src_crs = CRS.from_epsg(FALLBACK_CRS_EPSG)
-    transformer = Transformer.from_crs("EPSG:4326", src_crs, always_xy=True)
+    transformer = Transformer.from_crs("EPSG:4326", resolve_crs(src_crs), always_xy=True)
     x, y = transformer.transform(lng, lat)
     half = radius_km * 1000.0
     return (x - half, y - half, x + half, y + half)
@@ -48,14 +49,23 @@ def get_bounding_box(lat: float, lng: float, radius_km: float, src_crs) -> tuple
 def crop_dem_window(cog_path: str, bbox: tuple) -> tuple[np.ndarray, Any, Any]:
     """Read only the DEM window covering ``bbox`` (in src CRS units).
 
-    Returns ``(elevation_array, affine_transform, crs)``. Only the requested
-    window is loaded into RAM, never the full COG.
+    The window is clipped to the raster, and missing cells are NaN. Returns
+    ``(elevation_array, affine_transform, crs)``. Raises ``OutsideDatasetError``
+    when ``bbox`` does not overlap the raster.
     """
     with rasterio.open(cog_path) as src:
-        win: Window = from_bounds(*bbox, transform=src.transform)
-        array = src.read(1, window=win).astype(np.float32)
-        win_transform = transform(win, src.transform)
-        return array, win_transform, src.crs
+        w = from_bounds(*bbox, transform=src.transform)
+        c0 = max(math.floor(w.col_off), 0)
+        r0 = max(math.floor(w.row_off), 0)
+        c1 = min(math.ceil(w.col_off + w.width), src.width)
+        r1 = min(math.ceil(w.row_off + w.height), src.height)
+        if c1 <= c0 or r1 <= r0:
+            raise OutsideDatasetError("The selected area is outside the elevation data.")
+        window = Window.from_slices((r0, r1), (c0, c1))
+        data = src.read(1, window=window).astype(np.float32)
+        if src.nodata is not None:
+            data[data == src.nodata] = np.nan
+        return data, window_transform(window, src.transform), src.crs
 
 
 def fetch_obstacles(db_session, bbox_polygon) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
@@ -77,7 +87,7 @@ def fetch_obstacles(db_session, bbox_polygon) -> tuple[gpd.GeoDataFrame, gpd.Geo
         "FROM buildings WHERE ST_Intersects(geom, ST_GeomFromText(%(wkt)s, 4326))"
     )
     forests_sql = (
-        "SELECT id, name, estimated_height, ST_AsHexEWKB(geom) AS geom "
+        "SELECT id, name, kind, estimated_height, ST_AsHexEWKB(geom) AS geom "
         "FROM forests WHERE ST_Intersects(geom, ST_GeomFromText(%(wkt)s, 4326))"
     )
 
@@ -96,9 +106,8 @@ def _rasterize_obstacles(
     out_shape: tuple,
     crs,
     default_height: float,
-    height_override: float | None,
 ) -> np.ndarray:
-    """Rasterize a GeoDataFrame of polygons into a height mask matching ``transform``."""
+    """Rasterize polygons into a height grid. Overlaps keep the larger height."""
     mask = np.zeros(out_shape, dtype=np.float32)
     if gdf is None or gdf.empty:
         return mask
@@ -106,25 +115,31 @@ def _rasterize_obstacles(
     if crs is not None and gdf.crs is not None and gdf.crs.to_epsg() != crs.to_epsg():
         gdf = gdf.to_crs(crs)
 
-    if height_override is not None:
-        heights = np.full(len(gdf), float(height_override))
-    elif "estimated_height" in gdf.columns:
-        heights = gdf["estimated_height"].fillna(default_height).astype(float).to_numpy()
+    if "estimated_height" in gdf.columns:
+        heights = pd.to_numeric(gdf["estimated_height"]).fillna(default_height).to_numpy(float)
     else:
         heights = np.full(len(gdf), float(default_height))
+    thin = gdf["kind"].isin(THIN_KINDS).to_numpy() if "kind" in gdf.columns else np.zeros(len(gdf), bool)
 
-    shapes = [
-        (geom, float(h)) for geom, h in zip(gdf.geometry, heights) if not geom.is_empty
-    ]
-    if shapes:
-        mask = features.rasterize(
+    for all_touched in (False, True):
+        shapes = [
+            (geom, float(h))
+            for geom, h, is_thin in zip(gdf.geometry, heights, thin)
+            if is_thin == all_touched and not geom.is_empty
+        ]
+        if not shapes:
+            continue
+        # Later shapes overwrite earlier ones, so paint the highest last.
+        shapes.sort(key=lambda item: item[1])
+        layer = features.rasterize(
             shapes,
             out_shape=out_shape,
             transform=transform,
             fill=0,
-            all_touched=True,
+            all_touched=all_touched,
             dtype=np.float32,
         )
+        np.maximum(mask, layer, out=mask)
     return mask
 
 
@@ -134,23 +149,17 @@ def build_dsm(
     buildings_gdf: gpd.GeoDataFrame | None,
     forests_gdf: gpd.GeoDataFrame | None,
     crs=None,
-    tree_height_override: float | None = None,
-    building_height_override: float | None = None,
-) -> np.ndarray:
+    tree_height: float = FOREST_DEFAULT_HEIGHT,
+    building_height: float = BUILDING_DEFAULT_HEIGHT,
+) -> tuple[np.ndarray, np.ndarray]:
     """Combine the DEM with rasterized obstacle heights element-wise.
 
-    ``dsm = dem + tree_mask + building_mask``. Obstacles are reprojected into
-    the DEM's CRS (``crs``) before rasterization. The result is ``float32``:
-    metre-scale elevation needs nowhere near float64 precision and the viewshed
-    kernel is memory-bandwidth bound.
+    ``dsm = dem + max(vegetation, building)``. Known obstacle heights are used;
+    ``tree_height`` and ``building_height`` apply to objects without one.
+    Returns ``(dsm, building_mask)``. Missing terrain stays NaN.
     """
     out_shape = dem_array.shape
-
-    tree_mask = _rasterize_obstacles(
-        forests_gdf, transform, out_shape, crs, FOREST_DEFAULT_HEIGHT, tree_height_override
-    )
-    building_mask = _rasterize_obstacles(
-        buildings_gdf, transform, out_shape, crs, BUILDING_DEFAULT_HEIGHT, building_height_override
-    )
-
-    return dem_array.astype(np.float32) + tree_mask + building_mask
+    vegetation = _rasterize_obstacles(forests_gdf, transform, out_shape, crs, tree_height)
+    buildings = _rasterize_obstacles(buildings_gdf, transform, out_shape, crs, building_height)
+    dsm = dem_array.astype(np.float32) + np.maximum(vegetation, buildings)
+    return dsm, buildings > 0

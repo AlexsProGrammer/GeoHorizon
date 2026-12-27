@@ -1,0 +1,126 @@
+"""State of the background jobs, one Redis record per job."""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from enum import StrEnum
+
+import redis
+
+from app.core.settings import JOB_STALE_S, JOB_TTL_S, REDIS_URL
+
+
+class JobState(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCESS = "SUCCESS"
+    FAILURE = "FAILURE"
+    CANCELLED = "CANCELLED"
+
+
+FINAL_STATES = frozenset({JobState.SUCCESS, JobState.FAILURE, JobState.CANCELLED})
+
+client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+
+# Check and write in one step, so a final state can never be overwritten.
+# ARGV: changes, TTL, required state or "", only if not updated since or "".
+_CHANGE = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local job = cjson.decode(raw)
+if job.state == 'SUCCESS' or job.state == 'FAILURE' or job.state == 'CANCELLED' then return 0 end
+if ARGV[3] ~= '' and job.state ~= ARGV[3] then return 0 end
+if ARGV[4] ~= '' and job.updated_at >= tonumber(ARGV[4]) then return 0 end
+for key, value in pairs(cjson.decode(ARGV[1])) do job[key] = value end
+local out = cjson.encode(job)
+redis.call('SET', KEYS[1], out, 'EX', ARGV[2])
+redis.call('PUBLISH', KEYS[2], out)
+return 1
+"""
+
+
+def key(job_id: str) -> str:
+    return f"job:{job_id}"
+
+
+def channel(job_id: str) -> str:
+    return f"task_progress:{job_id}"
+
+
+def _change(job_id: str, changes: dict, *, only_state: str = "", stale_before: float | str = "") -> bool:
+    changes = {**changes, "updated_at": time.time()}
+    return bool(client.eval(
+        _CHANGE, 2, key(job_id), channel(job_id),
+        json.dumps(changes), JOB_TTL_S, only_state, stale_before,
+    ))
+
+
+def create(kind: str) -> str:
+    job_id = str(uuid.uuid4())
+    now = time.time()
+    record = json.dumps({
+        "id": job_id, "kind": kind, "state": JobState.QUEUED, "progress": 0,
+        "step": "Waiting for a free worker", "error": None,
+        "created_at": now, "updated_at": now,
+    })
+    client.set(key(job_id), record, ex=JOB_TTL_S)
+    client.publish(channel(job_id), record)
+    return job_id
+
+
+def update(job_id: str, progress: int, step: str) -> bool:
+    """Mark the job as running. Ignored after a final state."""
+    return _change(job_id, {"state": JobState.RUNNING, "progress": progress, "step": step})
+
+
+def touch(job_id: str) -> bool:
+    """Show that a running job is still alive."""
+    return _change(job_id, {}, only_state=JobState.RUNNING)
+
+
+def finish(job_id: str) -> bool:
+    return _change(job_id, {"state": JobState.SUCCESS, "progress": 100, "step": "Complete"})
+
+
+def fail(job_id: str, message: str) -> bool:
+    return _change(job_id, {"state": JobState.FAILURE, "step": "Failed", "error": message})
+
+
+def cancel(job_id: str) -> bool:
+    return _change(job_id, {"state": JobState.CANCELLED, "step": "Cancelled"})
+
+
+def get(job_id: str) -> dict | None:
+    raw = client.get(key(job_id))
+    return json.loads(raw) if raw else None
+
+
+def is_cancelled(job_id: str) -> bool:
+    job = get(job_id)
+    return job is not None and job["state"] == JobState.CANCELLED
+
+
+def current(job_id: str) -> dict | None:
+    """``get``, but a running job that stopped reporting is failed first.
+
+    A killed worker cannot report its own failure.
+    """
+    job = get(job_id)
+    if job is None or job["state"] != JobState.RUNNING:
+        return job
+    cutoff = time.time() - JOB_STALE_S
+    if job["updated_at"] >= cutoff:
+        return job
+    _change(
+        job_id,
+        {
+            "state": JobState.FAILURE, "step": "Failed",
+            "error": "The calculation stopped responding. The worker may have been "
+                     "stopped or run out of memory.",
+        },
+        only_state=JobState.RUNNING,
+        stale_before=cutoff,
+    )
+    return get(job_id)

@@ -11,6 +11,10 @@ from pyproj import CRS, Proj
 FALLBACK_CRS_EPSG = 25832
 
 
+class DatasetError(ValueError):
+    """The elevation dataset cannot be used."""
+
+
 class OutsideDatasetError(ValueError):
     """The requested position or area has no elevation data."""
 

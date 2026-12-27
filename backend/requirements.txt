@@ -21,3 +21,5 @@ pillow
 # Testing
 pytest
 pytest-cov
+fakeredis[lua]
+httpx

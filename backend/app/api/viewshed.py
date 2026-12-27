@@ -1,301 +1,215 @@
-import json
-import os
-from pathlib import Path
+"""Viewshed API: submit, follow and cancel calculations; map data."""
+
+from __future__ import annotations
+
+import logging
+import math
+from uuid import UUID
 
 import numpy as np
 import rasterio
-import redis
-from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
-from pydantic import BaseModel
-from rasterio.warp import transform, transform_bounds
+from fastapi.responses import FileResponse, Response
+from geoalchemy2.shape import to_shape
+from pyproj import Transformer
+from shapely.geometry import Point, mapping, shape
+from shapely.ops import transform as shp_transform
+from sqlalchemy import select
 
+from app.api.schemas import AreaSearchRequest, PointRequest
+from app.core import jobs, settings
+from app.core.db import SessionLocal
+from app.core.results import delete_result, result_path
+from app.engine.coverage import coverage_warnings
+from app.engine.geo import resolve_crs
 from app.engine.terrain_tiles import render_terrain_tile
+from app.models.gis import Dataset
 from app.worker import celery_app
-from app.worker.viewshed_tasks import run_area_search_task, run_point_sightlines_task, run_viewshed_task
+from app.worker.viewshed_tasks import run_area_search, run_point_view
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/viewshed", tags=["viewshed"])
 
-PROCESSED_DIR = Path("/data/processed")
-
-_redis = redis.Redis.from_url(
-    os.getenv("REDIS_URL", "redis://redis:6379/0"), decode_responses=True
-)
+# Endpoints are plain ``def``: they read files, so they run in the thread pool.
 
 
-class ViewshedRequest(BaseModel):
-    cog_path: str
-    lat: float
-    lng: float
-    radius_km: float
-    azimuth: float
-    fov: float
-    observer_height: float = 1.8
-    tree_height: float = 30.0
-    building_height: float = 15.0
-    point_density: int | None = None
-    sample_step_m: float | None = None
-    display_spacing_m: float | None = None
-    grid_step_m: float = 50.0
-    horizon_enabled: bool = False
-    horizon_max_km: float = 100.0
+def _invalid(message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail=message)
 
 
-class PointSightlineRequest(BaseModel):
-    cog_path: str
-    lat: float
-    lng: float
-    radius_km: float
-    azimuth: float
-    fov: float
-    observer_height: float = 1.8
-    tree_height: float = 30.0
-    building_height: float = 15.0
-    sample_step_m: float | None = None
-    display_spacing_m: float | None = None
-    ray_step_deg: float = 0.5
-    grazing_margin_m: float = 2.0
-    horizon_enabled: bool = False
-    horizon_max_km: float = 100.0
+def _elevation_datasets(session) -> list[Dataset]:
+    """Imported elevation datasets whose file exists, detail ones first."""
+    rows = session.execute(
+        select(Dataset)
+        .where(Dataset.kind == "elevation")
+        .order_by(Dataset.role, Dataset.filename)
+    ).scalars()
+    return [row for row in rows if (settings.PROCESSED_DIR / row.filename).is_file()]
 
 
-class AreaSearchRequest(BaseModel):
-    cog_path: str
-    search_area: dict  # GeoJSON Polygon (WGS84)
-    radius_km: float
-    azimuth: float
-    fov: float
-    grid_step_m: float = 50.0
-    observer_height: float = 1.8
-    tree_height: float = 30.0
-    building_height: float = 15.0
-    horizon_enabled: bool = False
-    horizon_max_km: float = 100.0
+def _dataset(session, name: str) -> Dataset:
+    row = next((r for r in _elevation_datasets(session) if r.filename == name), None)
+    if row is None:
+        raise _invalid(f"Unknown elevation dataset: {name}")
+    return row
 
 
-@router.post("/point")
-async def point_sightline(payload: PointSightlineRequest):
-    task = run_point_sightlines_task.delay(payload.model_dump())
-    return {"task_id": task.id}
+def _check_area(dataset: Dataset, area, grid_step_m: float) -> None:
+    """Reject areas that would need too much memory or time."""
+    to_dem = Transformer.from_crs("EPSG:4326", resolve_crs(dataset.crs), always_xy=True)
+    projected = shp_transform(to_dem.transform, area)
+    west, south, east, north = projected.bounds
+    side = settings.MAX_AREA_SIDE_M
+    if east - west > side or north - south > side:
+        raise _invalid(
+            f"The search area is {(east - west) / 1000:.0f} × {(north - south) / 1000:.0f} km; "
+            f"at most {side / 1000:.0f} × {side / 1000:.0f} km are allowed."
+        )
+    points = projected.area / grid_step_m**2
+    if points > settings.MAX_AREA_POINTS:
+        fitting = math.ceil(math.sqrt(projected.area / settings.MAX_AREA_POINTS))
+        raise _invalid(
+            f"About {points:,.0f} positions are too many (limit {settings.MAX_AREA_POINTS:,}). "
+            f"Use a grid step of at least {fitting} m."
+        )
 
 
-@router.post("/start")
-async def start(payload: ViewshedRequest):
-    task = run_point_sightlines_task.delay(payload.model_dump())
-    return {"task_id": task.id}
+def _submit(kind: str, task, params: dict, warnings: list[dict]) -> dict:
+    job_id = jobs.create(kind)
+    try:
+        task.apply_async(args=[job_id, params], task_id=job_id)
+    except Exception:
+        log.exception("Could not queue job %s", job_id)
+        jobs.fail(job_id, "The calculation could not be queued.")
+        raise HTTPException(status_code=503, detail="The task queue is not available.")
+    return {"task_id": job_id, "warnings": warnings}
 
 
-@router.post("/area-search")
-async def area_search(payload: AreaSearchRequest):
-    """Dispatch a multi-point area search as a background Celery task."""
-    task = run_area_search_task.delay(payload.model_dump())
-    return {"task_id": task.id}
+@router.post("/point", status_code=202)
+def point_view(payload: PointRequest):
+    position = Point(payload.lng, payload.lat)
+    with SessionLocal() as session:
+        dataset = _dataset(session, payload.dataset)
+        if not to_shape(dataset.coverage).intersects(position):
+            raise _invalid("The position is outside the elevation data.")
+        warnings = coverage_warnings(session, position)
+    return _submit("point", run_point_view, payload.model_dump(), warnings)
 
 
-@router.get("/result/{task_id}")
-async def get_result(task_id: str):
-    """Return the result of a viewshed / area task.
-
-    Area search (and the frontend's point mode, which wraps a circle around the
-    click) yields a scored GeoJSON FeatureCollection. The single-observer
-    pipeline (``POST /viewshed/start``) instead yields overlay metadata pointing
-    at ``GET /viewshed/overlay/{task_id}.png``.
-    """
-    result: AsyncResult = celery_app.AsyncResult(task_id)
-    result_path = PROCESSED_DIR / f"area_{task_id}.json"
-    if result_path.exists():
-        return json.loads(result_path.read_text())
-    point_path = PROCESSED_DIR / f"point_{task_id}.json"
-    if point_path.exists():
-        return json.loads(point_path.read_text())
-    viewshed_path = PROCESSED_DIR / f"viewshed_{task_id}.json"
-    if viewshed_path.exists():
-        return json.loads(viewshed_path.read_text())
-    if result.state == "FAILURE":
-        raise HTTPException(status_code=500, detail=str(result.info))
-    # Favour the Celery result payload when the file is missing but available.
-    payload = result.result
-    if isinstance(payload, dict) and "result_path" in payload:
-        p = Path(payload["result_path"])
-        if p.exists():
-            return json.loads(p.read_text())
-    # SUCCESS with no file means the chord orchestrator returned early and the
-    # merge callback has not persisted the result yet -> still in progress.
-    raise HTTPException(status_code=202, detail="Task not finished yet")
+@router.post("/area-search", status_code=202)
+def area_search(payload: AreaSearchRequest):
+    area = shape(payload.search_area)
+    with SessionLocal() as session:
+        dataset = _dataset(session, payload.dataset)
+        if not to_shape(dataset.coverage).intersects(area):
+            raise _invalid("The search area is outside the elevation data.")
+        _check_area(dataset, area, payload.grid_step_m)
+        warnings = coverage_warnings(session, area)
+    return _submit("area", run_area_search, payload.model_dump(), warnings)
 
 
-@router.get("/overlay/{task_id}.png")
-async def overlay(task_id: str):
-    """Return the single-observer visibility overlay as a translucent PNG."""
-    path = PROCESSED_DIR / f"viewshed_{task_id}.png"
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="No overlay for this task")
-    return Response(
-        content=path.read_bytes(),
-        media_type="image/png",
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
-
-
-@router.get("/area-result/{task_id}")
-async def area_result(task_id: str):
-    """Backward-compatible alias of ``GET /result/{task_id}``."""
-    return await get_result(task_id)
+def _job(job_id: UUID) -> dict:
+    job = jobs.current(str(job_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Unknown task")
+    return job
 
 
 @router.get("/status/{task_id}")
-async def status(task_id: str):
-    result: AsyncResult = celery_app.AsyncResult(task_id)
-    # With the chord-based orchestrator, the parent task returns (state SUCCESS)
-    # as soon as the batch tasks are dispatched; the scored result file is only
-    # written by the merge callback afterwards. Report SUCCESS to the frontend
-    # only once the result file actually exists, so polling doesn't race ahead
-    # of the merge and try to read a not-yet-written result.
-    persisted = (
-        (PROCESSED_DIR / f"area_{task_id}.json").exists()
-        or (PROCESSED_DIR / f"point_{task_id}.json").exists()
-        or (PROCESSED_DIR / f"viewshed_{task_id}.json").exists()
-    )
-    if result.state == "SUCCESS" and not persisted:
-        return {
-            "task_id": task_id,
-            "state": "STARTED",
-            "result": None,
-            "error": None,
-        }
-    return {
-        "task_id": task_id,
-        "state": result.state,
-        "result": result.result if result.successful() else None,
-        "error": str(result.info) if result.failed() else None,
-    }
+def status(task_id: UUID):
+    return _job(task_id)
+
+
+@router.get("/result/{task_id}")
+def result(task_id: UUID):
+    job = _job(task_id)
+    if job["state"] in (jobs.JobState.FAILURE, jobs.JobState.CANCELLED):
+        raise HTTPException(status_code=410, detail=job["error"] or "The calculation was cancelled.")
+    if job["state"] != jobs.JobState.SUCCESS:
+        raise HTTPException(status_code=409, detail="The calculation has not finished yet.")
+    path = result_path(job["id"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="The result was deleted.")
+    return FileResponse(path, media_type="application/json")
 
 
 @router.post("/cancel/{task_id}")
-async def cancel(task_id: str):
-    """Hard-kill a running viewshed task.
+def cancel(task_id: UUID):
+    job = _job(task_id)
+    if jobs.cancel(job["id"]):
+        # No terminate: a running task checks the job state itself.
+        try:
+            celery_app.control.revoke(job["id"])
+        except Exception:
+            log.warning("Could not revoke %s", job["id"], exc_info=True)
+        delete_result(job["id"])
+    return _job(task_id)
 
-    Revokes the Celery task with SIGKILL so any heavy native computation
-    (WhiteboxTools / GDAL) is terminated immediately.
-    """
-    celery_app.control.revoke(task_id, terminate=True, signal="SIGKILL")
 
-    try:
-        _redis.publish(
-            f"task_progress:{task_id}",
-            json.dumps(
+@router.get("/datasets")
+def datasets():
+    with SessionLocal() as session:
+        return {
+            "datasets": [
                 {
-                    "status": "CANCELLED",
-                    "progress": 0,
-                    "message": "Task killed by user",
+                    "filename": row.filename,
+                    "role": row.role,
+                    "crs": row.crs,
+                    "cell_size_m": row.cell_size_m,
+                    "coverage": mapping(to_shape(row.coverage)),
+                    "bounds": list(to_shape(row.coverage).bounds),
                 }
-            ),
-        )
-    except Exception:
-        pass
-
-    # Clean up any persisted result (point/area mode both use area_{task_id}.json).
-    out_path = PROCESSED_DIR / f"area_{task_id}.json"
-    if out_path.exists():
-        out_path.unlink()
-    for name in (
-        f"area_{task_id}_dsm.npy",
-        f"area_{task_id}_dem.npy",
-        f"point_{task_id}.json",
-        f"viewshed_{task_id}.json",
-        f"viewshed_{task_id}.png",
-    ):
-        scratch = PROCESSED_DIR / name
-        if scratch.exists():
-            scratch.unlink()
-
-    return {"task_id": task_id, "status": "CANCELLED"}
+                for row in _elevation_datasets(session)
+            ]
+        }
 
 
-@router.get("/bounds")
-async def bounds():
-    """Return the spatial extent and metadata of processed COGs."""
-    cogs = []
-    if PROCESSED_DIR.is_dir():
-        for path in sorted(PROCESSED_DIR.glob("*_cog.tif")):
-            try:
-                with rasterio.open(path) as src:
-                    native_bounds = list(src.bounds)
-                    entry = {
-                        "name": path.name,
-                        "path": str(path),
-                        "crs": src.crs.to_string() if src.crs else None,
-                        "extent": native_bounds,
-                        "extent_epsg4326": None,
-                        "pixel_size_m": abs(src.transform.a),
-                        "shape": [src.height, src.width],
-                        "nodata": src.nodata,
-                    }
-                    if src.crs:
-                        try:
-                            entry["extent_epsg4326"] = list(
-                                transform_bounds(src.crs, "EPSG:4326", *src.bounds)
-                            )
-                        except Exception:
-                            entry["extent_epsg4326"] = None
-                    cogs.append(entry)
-            except Exception:
-                continue
-    return {"cogs": cogs}
+def _sample(path, lng: float, lat: float) -> float | None:
+    with rasterio.open(path) as src:
+        to_dem = Transformer.from_crs("EPSG:4326", resolve_crs(src.crs), always_xy=True)
+        row, col = src.index(*to_dem.transform(lng, lat))
+        if not (0 <= row < src.height and 0 <= col < src.width):
+            return None
+        value = float(src.read(1, window=((row, row + 1), (col, col + 1)))[0, 0])
+        missing = not np.isfinite(value) or (src.nodata is not None and value == src.nodata)
+    return None if missing else value
 
 
 @router.get("/elevation")
-async def elevation(lng: float, lat: float):
-    """Return the absolute elevation (meters above sea level) from the first
-    processed COG at the given WGS84 coordinate (``lng``, ``lat``).
-
-    Samples the DEM directly from the COG — independent of MapLibre's terrain
-    tile cache on the client — so hover elevation is always correct even after
-    panning/zooming (when MapLibre's in-memory DEM tiles may not be loaded yet).
-    """
-    cogs = sorted(PROCESSED_DIR.glob("*_cog.tif")) if PROCESSED_DIR.is_dir() else []
-    if not cogs:
-        raise HTTPException(status_code=404, detail="No processed COG available")
-    cog = str(cogs[0])
-    try:
-        with rasterio.open(cog) as src:
-            if src.crs and src.crs.is_geographic:
-                x, y = (lng, lat)
-            else:
-                sx, sy = transform("EPSG:4326", src.crs, [lng], [lat])
-                x, y = sx[0], sy[0]
-            row, col = src.index(x, y)
-            h, w = src.height, src.width
-            if not (0 <= row < h and 0 <= col < w):
-                return {"elevation": None}
-            val = float(src.read(1, window=((row, row + 1), (col, col + 1)))[0, 0])
-            nodata = src.nodata
-    except Exception:
-        return {"elevation": None}
-
-    if not np.isfinite(val):
-        return {"elevation": None}
-    if nodata is not None and val == nodata:
-        return {"elevation": None}
-    return {"elevation": val}
+def elevation(lng: float, lat: float, dataset: str | None = None):
+    """Ground elevation in metres, or ``null`` where there is no data."""
+    if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+        raise _invalid("The position is not a valid longitude/latitude.")
+    with SessionLocal() as session:
+        if dataset is not None:
+            name = _dataset(session, dataset).filename
+        else:
+            rows = _elevation_datasets(session)
+            if not rows:
+                raise HTTPException(status_code=404, detail="No elevation dataset imported")
+            name = rows[0].filename
+    return {"elevation": _sample(settings.PROCESSED_DIR / name, lng, lat)}
 
 
-@router.get("/terrain/{z}/{x}/{y}.png")
-async def terrain_tile(z: int, x: int, y: int):
-    """Return a Mapbox terrain-RGB PNG tile for MapLibre 3D terrain.
-
-    The tile is warped from the first available ``*_cog.tif`` in the processed
-    directory into Web-Mercator and encoded as terrain-RGB. Tiles are cached
-    on disk so repeated requests are cheap.
-    """
-    cogs = sorted(PROCESSED_DIR.glob("*_cog.tif")) if PROCESSED_DIR.is_dir() else []
-    if not cogs:
-        raise HTTPException(status_code=404, detail="No processed COG available")
-
-    cache_dir = PROCESSED_DIR / "terrain_cache"
-    png = render_terrain_tile(str(cogs[0]), x, y, z, cache_dir=str(cache_dir))
+@router.get("/terrain/{dataset}/{z}/{x}/{y}.png")
+def terrain_tile(dataset: str, z: int, x: int, y: int):
+    """Mapbox terrain-RGB PNG tile for MapLibre 3D terrain, cached on disk."""
+    if not (0 <= z <= 22 and 0 <= x < 1 << z and 0 <= y < 1 << z):
+        raise HTTPException(status_code=404, detail="No such tile")
+    with SessionLocal() as session:
+        rows = _elevation_datasets(session)
+    if not any(row.filename == dataset for row in rows):
+        raise HTTPException(status_code=404, detail="Unknown elevation dataset")
+    far = [
+        str(settings.PROCESSED_DIR / row.filename)
+        for row in sorted(rows, key=lambda r: r.cell_size_m or math.inf)
+        if row.role == "far" and row.filename != dataset
+    ]
+    png = render_terrain_tile(
+        str(settings.PROCESSED_DIR / dataset), x, y, z,
+        cache_dir=str(settings.TERRAIN_CACHE_DIR), fill_paths=far,
+    )
     if png is None:
         raise HTTPException(status_code=404, detail="Terrain tile could not be rendered")
-
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})

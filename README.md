@@ -1,6 +1,6 @@
 # GeoHorizon: Local GIS Viewshed & Line-of-Sight Analyzer
 
-Version 0.3.0
+Version 0.3.1
 
 An offline-first, high-performance, and DSGVO-compliant web application for calculating highly accurate viewsheds. Originally designed to find the perfect sunset viewpoints by combining base elevation data (DEM) with environmental obstacles (trees, buildings).
 
@@ -11,7 +11,7 @@ To provide a self-hosted platform where users can calculate complex, long-range 
 
 ## ✨ Core Features
 * **Automated Data Pipeline:** Drop raw `.vrt`/GeoTIFF and OpenStreetMap `.pbf` files into a mapped folder, and the backend automatically converts them into Cloud Optimized GeoTIFFs (COGs) and PostGIS tables.
-* **Viewshed Engine (Part 3):** A localized COG extraction + DSM builder that overlays PostGIS obstacle geometries (buildings, forests) onto terrain, combined with a fast in-memory NumPy line-of-sight engine (WhiteboxTools remains available as a `VIEWSHED_ENGINE=whitebox` fallback).
+* **Viewshed Engine (Part 3):** A localized COG extraction + DSM builder that overlays PostGIS obstacle geometries (buildings, forests) onto terrain, with a ray-based horizon engine for both analysis modes.
 * **Directional & Panoramic Viewsheds:** Instead of expensive 360° sweeps, set an Azimuth (e.g., 270° West) and Field of View (FOV) cone to calculate specific targets (like sunsets) up to 9x faster — or slide FOV to 360° for a full panoramic viewshed with a single click.
 * **Area Search (Best-Position Finder):** Draw a search area on the map (any polygon), set a grid step, and the engine scores every sampled position inside it by sky-visibility ratio. Every point runs a full viewshed, so you find the hilltop with the clearest western sunset view (or 360° panorama) — the DEM and DSM are built once and reused across all sampled points, visibility is computed in-memory (no disk I/O), the grid is parallelized across Celery workers, and the Grid Step slider shows a live estimate of the sampled point count <i>before</i> you run.
 * **Color-Coded Results & Legend:** Point and area-search results are colored green (≥70% sky visibility), yellow (30–70%), or red (<30%), with a toggleable legend in the sidebar so you can isolate just the best spots.
@@ -19,7 +19,7 @@ To provide a self-hosted platform where users can calculate complex, long-range 
 * **3D Terrain & Interactions:** MapLibre 3D terrain (terrain-RGB tiles generated from the DEM on demand) so hills and valleys render realistically, a clickable compass to reset north, a mouse-hover tooltip with coordinates/elevation/OSM labels, and a shared depth buffer that prevents overlay z-fighting when rotating.
 * **Dynamic Elevation Offsets:** Automatically combines base terrain heights with environmental obstacles (+30m for forests, dynamic heights for buildings).
 * **Windowed COG Reads:** Never loads full regional DEMs into RAM — only the observer's bounding box is read via `rasterio.windows.from_bounds()`.
-* **The "Kill Switch":** True background task termination. Instantly kill runaway CPU tasks via WebSockets if radius or point density parameters are set too high.
+* **The "Kill Switch":** Cancel a running calculation; it stops within seconds.
 * **100% DSGVO / GDPR Compliant:** Air-gapped capable. Uses local PMTiles for base maps and self-hosted fonts. No telemetry, no Google/Mapbox API calls.
 
 ## 🏗️ Tech Stack
@@ -141,10 +141,10 @@ ogr2ogr basemap.pmtiles input.mbtiles
 ```bash
 docker compose -f docker/docker-compose.yml up --build -d
 ```
-5. Access the UI at `http://localhost:3002` (frontend), API docs at `http://localhost:8000/docs`, and the database on `localhost:5436`.
+5. Access the UI at `http://localhost:3002` (frontend), API docs at `http://localhost:8000/docs`, and the database on `localhost:5436`. The API and database listen on localhost only.
 6. Drop your elevation (`.vrt` / `.tif`) and vector (`.pbf`) data into `/data/import/`, then trigger ingestion through the API (see below) or the UI to prime the database.
 
-> **Note:** The `db`, `redis`, `api`, and `worker` services all resolve each other by container name over the `horizon-net` bridge network. Only `db` (5436), `api` (8000), and `frontend` (3002) are published to the host.
+> **Note:** The `db`, `redis`, `api`, and `worker` services all resolve each other by container name over the `horizon-net` bridge network. Only `db` (5436) and `api` (8000), both on localhost, and `frontend` (3002) are published to the host.
 
 ## 🗺️ PMTiles Base Map
 
@@ -218,139 +218,53 @@ Interactive documentation (OpenAPI) is available at `/docs` and `/redoc`.
 
 ## 🔭 Viewshed Engine
 
-The viewshed engine (`backend/app/engine/`) computes high-accuracy line-of-sight maps from the ingested COGs and PostGIS obstacle data:
+Both analysis modes use one ray-based horizon engine (`backend/app/engine/`): it loads a detailed
+near grid with OSM obstacles and a coarse far grid (`terrain_model.py`), traces one ray per 0.5°
+(`horizon.py`) and scores a position as the share of directions whose horizon is at or below the
+target altitude (`scoring.py`). Each calculation is one Celery task that uses several threads.
 
-1. **Bounding Box** — `get_bounding_box(lat, lng, radius_km, src_crs)` transforms the observer from WGS84 (EPSG:4326) into the DEM's projected CRS via `pyproj` and derives a square coverage box.
-2. **COG Window Read** — `crop_dem_window(cog_path, bbox)` reads only the needed elevation window with `rasterio.windows.from_bounds()`, keeping RAM usage constant regardless of DEM size.
-3. **Obstacle Overlay** — `fetch_obstacles(db, bbox)` runs `ST_Intersects` queries against the `buildings` and `forests` tables; `build_dsm(...)` rasterizes them into height masks and adds them to the DEM: `dsm = dem + max(vegetation, building)`.
-4. **Viewshed** — by default `numpy_viewshed(...)` computes the visibility mask in-memory (no external process, no disk I/O); the legacy path uses `calculate_viewshed(dsm, ...)`, which exports the DSM as a temporary GeoTIFF, runs WhiteboxTools' multi-core `viewshed`, and reads back the binary visibility raster (1 = visible, 0 = blocked). WhiteboxTools is selected with `VIEWSHED_ENGINE=whitebox`.
-5. **Directional Cone** — `create_directional_mask(...)` keeps only cells inside the `[azimuth ± FOV/2]` wedge and within the radius, cutting computation dramatically vs. a 360° sweep. Its meshgrid geometry is precomputed once per DSM and reused across all points.
+### Requests
 
-The full flow is orchestrated by `run_viewshed_pipeline(...)` in `pipeline.py` and executed in the background as a Celery task.
+Common to `POST /api/viewshed/point` and `POST /api/viewshed/area-search`; unknown fields are
+rejected with 422:
 
-The **area search** engine (`area_search.py`) builds on this flow to find the best positions inside a user-drawn polygon: it crops the DEM and builds the DSM *once* for the whole area, writes it once for the legacy engine, and runs an in-memory NumPy viewshed from every grid point (computed in parallel across Celery workers in `worker/viewshed_tasks.py`), scoring each by `visible cells / cells in the cone`. The scored points are returned as GeoJSON for the frontend to display. The cone-filter geometry and horizon profiles are precomputed once and shared across all points.
-
-The **horizon profiler** (`horizon_profiler.py`) casts optional long-range rays (default 100 km, one every ~5° within the FOV, 72 even rays for 360°) to detect distant mountains. Terrain elevations along each ray are sampled once, Earth-curvature-corrected, and cached to `/data/processed/horizon_cache/` as `.npz` per direction — every observer in an area search reuses the same profiles. When enabled, a position's score is `local_visibility × horizon_clear_fraction`.
-
-### `POST /api/viewshed/start`
-Dispatches a single-point viewshed as a background Celery task. The observer is wrapped in a
-circular search area of the configured `radius_km` and scored by the same multi-point engine as
-area mode, so it returns the same scored GeoJSON result. `fov >= 360` selects panoramic scoring.
-
-**Request body:**
 ```json
 {
-  "cog_path": "/data/processed/elevation_cog.tif",
-  "lat": 43.731,
-  "lng": 7.419,
-  "radius_km": 5.0,
-  "azimuth": 270,
-  "fov": 40,
+  "dataset": "merged_oberbayern_cog.tif",
+  "azimuth": 270, "fov": 40,
+  "target_altitude_deg": 2.0,
+  "horizon_km": 100,
+  "radius_km": 10,
   "observer_height": 1.8,
-  "tree_height": 30.0,
-  "building_height": 15.0,
-  "point_density": null
+  "tree_height": 30, "building_height": 15
 }
 ```
 
-**Response:** `{ "task_id": "8e3f…" }`
+A point adds `lat`, `lng` and `display_spacing_m`; an area adds `search_area` (GeoJSON polygon,
+WGS84) and `grid_step_m`. An area is limited to 40 × 40 km and 50,000 positions.
 
-### `POST /api/viewshed/area-search`
-Dispatches a multi-point area search as a background Celery task. Finds the best viewing positions inside the given search area by scoring every grid point with a sky-visibility ratio.
+**Response (202):** `{ "task_id": "…", "warnings": [] }`
 
-**Request body:**
-```json
-{
-  "cog_path": "/data/processed/elevation_cog.tif",
-  "search_area": { "type": "Polygon", "coordinates": [[[12.6, 47.9], ...]] },
-  "radius_km": 5.0,
-  "azimuth": 270,
-  "fov": 40,
-  "grid_step_m": 50,
-  "observer_height": 1.8,
-  "tree_height": 30.0,
-  "building_height": 15.0,
-  "horizon_enabled": false,
-  "horizon_max_km": 100.0
-}
-```
-`search_area` is a GeoJSON Polygon in WGS84 (drawn on the frontend). `grid_step_m` controls sampling density (coarser = faster).
+### Jobs
 
-**Response:** `{ "task_id": "8e3f…" }`
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/viewshed/status/{task_id}` | Job record: `state` (`QUEUED`, `RUNNING`, `SUCCESS`, `FAILURE`, `CANCELLED`), `progress`, `step`, `error` |
+| `GET /api/viewshed/result/{task_id}` | 200 result, 409 not finished, 410 failed or cancelled, 404 unknown |
+| `POST /api/viewshed/cancel/{task_id}` | Stops the calculation and returns the job record |
+| `WS /ws/progress/{task_id}` | The job record, then every change; closes with 1000 when final, 4404 if unknown |
 
-Progress is streamed over the same `WS /ws/progress/{task_id}` channel (`PREPARING_AREA` → `BUILDING_DSM` → `SAMPLING` → `CALCULATING` with per-point updates).
+A point result has the type `PointView` (summary, horizon per azimuth, map dots). An area result is
+a GeoJSON `FeatureCollection` of scored positions. Both carry `meta` with the settings, count and
+warnings. Results are kept in `data/results/` for 7 days (job records for 24 hours).
 
-### `GET /api/viewshed/result/{task_id}` (alias: `/api/viewshed/area-result/{task_id}`)
-Returns the scored result of a point or area search as a GeoJSON `FeatureCollection`. Point mode
-now produces the same result format as area mode (a circular area around the observer is scored),
-so a single endpoint serves both. Each feature is a Point with a `score` property (0.0–1.0 =
-sky-visibility ratio); a `meta.count` field reports the number of sampled points.
+### Map data
 
-```json
-{
-  "type": "FeatureCollection",
-  "features": [
-    { "type": "Feature", "properties": { "score": 0.87 }, "geometry": { "type": "Point", "coordinates": [12.6111, 47.9123] } }
-  ],
-  "meta": { "crs": "EPSG:25832", "count": 156 }
-}
-```
-
-### `GET /api/viewshed/status/{task_id}`
-Returns the task state and, on success, the result metadata. For both point and area searches the
-final result is the scored GeoJSON written to `/data/processed/area_{task_id}.json`. Because the
-area-search orchestrator dispatches a Celery chord and returns before the merge callback persists
-the result, this endpoint reports `SUCCESS` only once that file actually exists (so the frontend
-never races ahead of the merge).
-
-### `GET /api/viewshed/terrain/{z}/{x}/{y}.png`
-Returns a Mapbox terrain-RGB PNG tile for the MapLibre 3D terrain. The tile is warped from the first available processed COG into Web-Mercator, elevation-encoded as terrain-RGB, and cached to `/data/processed/terrain_cache/`. The frontend uses this as a `raster-dem` source with `map.setTerrain(...)`.
-
-**Response headers:** `Content-Type: image/png`, `Cache-Control: public, max-age=86400`
-
-### `GET /api/viewshed/bounds`
-Lists all processed COGs in `/data/processed/` with their spatial metadata, so the frontend knows valid calculation boundaries.
-
-**Response:**
-```json
-{
-  "cogs": [
-    {
-      "name": "elevation_cog.tif",
-      "path": "/data/processed/elevation_cog.tif",
-      "crs": "EPSG:25832",
-      "extent": [754000.0, 5289000.0, 798000.0, 5332000.0],
-      "extent_epsg4326": [12.61, 47.62, 13.41, 48.12],
-      "pixel_size_m": 5.0,
-      "shape": [8600, 8800],
-      "nodata": null
-    }
-  ]
-}
-```
-
-### `GET /api/viewshed/elevation?lng={lng}&lat={lat}`
-Returns the absolute elevation (meters above sea level) sampled **directly from the first
-processed COG** at the given WGS84 coordinate. Used by the hover tooltip so the elevation is
-always correct even after panning/zooming (unlike MapLibre's client-side terrain read, which
-returns `0` whenever the point's DEM tile is no longer cached).
-
-**Response:** `{ "elevation": 576.67 }` (or `{ "elevation": null }` when the point is outside
-the DEM extent or is a no-data pixel).
-
-### `POST /api/viewshed/cancel/{task_id}`
-The **Kill Switch**. Hard-terminates a running viewshed task by revoking the Celery process with `SIGKILL`, so heavy native computation (WhiteboxTools / GDAL) stops instantly.
-
-**Response:** `{ "task_id": "8e3f…", "status": "CANCELLED" }`
-
-### `WS /ws/progress/{task_id}`
-Connect for real-time progress of a viewshed task. The server subscribes to the Redis channel `task_progress:{task_id}` and forwards each update verbatim as JSON text:
-
-```json
-{ "task_id": "8e3f…", "status": "BUILDING_DSM", "progress": 30, "step": "Overlaying obstacles" }
-```
-
-The first frame is always `{ "status": "CONNECTED", "progress": 0 }`; a cancellation arrives as `{ "status": "CANCELLED", "progress": 0, "message": "Task killed by user" }`.
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/viewshed/datasets` | Imported elevation datasets with their coverage |
+| `GET /api/viewshed/elevation?lng=&lat=&dataset=` | `{ "elevation": 576.67 }`, or `null` without data |
+| `GET /api/viewshed/terrain/{dataset}/{z}/{x}/{y}.png` | Terrain-RGB tile for the 3D terrain |
 
 ## 📦 Configuration
 
@@ -365,8 +279,9 @@ Environment variables live in `.env` (see `.env.example`):
 | `REDIS_URL` | Redis connection URL |
 | `CELERY_BROKER_URL` | Celery broker (Redis) |
 | `CELERY_RESULT_BACKEND` | Celery result backend (Redis) |
-| `VIEWSHED_ENGINE` | Viewshed engine: `auto`/`numpy` (in-memory, default) or `whitebox` (WhiteboxTools fallback) |
-| `WORKER_CONCURRENCY` | Number of Celery worker processes for parallel area-search batches |
+| `VIEWSHED_THREADS` | Threads per calculation (default 4) |
+| `MAX_AREA_POINTS` | Largest number of positions in an area search (default 50,000) |
+| `RESULT_MAX_AGE_DAYS` | Age after which result files are deleted (default 7) |
 
 ## 🗺️ Roadmap
 

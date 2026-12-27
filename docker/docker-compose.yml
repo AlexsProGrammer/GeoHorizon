@@ -3,7 +3,7 @@ services:
     image: postgis/postgis:15-3.4
     container_name: geohorizon-db
     ports:
-      - "5436:5432"
+      - "127.0.0.1:5436:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -22,8 +22,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: geohorizon-redis
-    ports:
-      - "16379:6379"
     command: redis-server --maxmemory-policy noeviction --maxmemory 256mb
     networks:
       - horizon-net
@@ -40,13 +38,15 @@ services:
       dockerfile: docker/backend.Dockerfile
     container_name: geohorizon-api
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ../data:/data
       - ../backend:/app
     environment:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
     networks:
       - horizon-net
     depends_on:
@@ -70,8 +70,7 @@ services:
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
-      VIEWSHED_ENGINE: ${VIEWSHED_ENGINE:-auto}
-      WORKER_CONCURRENCY: "4"
+      VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
     networks:
       - horizon-net
     depends_on:
@@ -79,7 +78,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=4
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
     restart: unless-stopped
 
   frontend:

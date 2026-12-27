@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
+import os
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,14 +21,16 @@ from PIL import Image
 from rasterio.enums import Resampling
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject
+from scipy.ndimage import distance_transform_edt
 from app.engine.geo import resolve_crs
 
-__all__ = ["render_terrain_tile"]
+__all__ = ["render_terrain_tile", "prune_cache"]
+
+log = logging.getLogger(__name__)
 
 WORLD_MERCADOR = 20037508.342789244
 MAX_TILE_ZOOM = 15
 TILE_SIZE = 256
-NODATA_ELEV = -9999.0
 CACHE_MAXAGE_SECONDS = 7 * 24 * 3600  # drop stale cache entries after a week
 
 
@@ -64,63 +69,84 @@ def _encode_mapbox(elev: np.ndarray) -> np.ndarray:
     return out
 
 
-def _cache_path(cache_dir: Path, cog_path: str, src_mtime: float, x: int, y: int, z: int) -> Path:
-    key = hashlib.sha256(
-        f"{cog_path}:{src_mtime:.3f}:{z}/{x}/{y}".encode()
-    ).hexdigest()[:16]
+def _cache_path(cache_dir: Path, sources: list[str], x: int, y: int, z: int) -> Path:
+    stamps = ";".join(f"{path}:{Path(path).stat().st_mtime:.3f}" for path in sources)
+    key = hashlib.sha256(f"2;{stamps};{z}/{x}/{y}".encode()).hexdigest()[:16]
     return cache_dir / f"{key}.png"
 
 
-def render_terrain_tile(cog_path: str, x: int, y: int, z: int, cache_dir: str | None = None) -> bytes | None:
+def _warp(path: str, transform) -> np.ndarray:
+    """The raster at ``path`` on the tile grid; NaN where it has no data."""
+    tile = np.full((TILE_SIZE, TILE_SIZE), np.nan, dtype=np.float32)
+    with rasterio.open(path) as src:
+        reproject(
+            source=rasterio.band(src, 1),
+            destination=tile,
+            src_transform=src.transform,
+            src_crs=resolve_crs(src.crs),
+            dst_transform=transform,
+            dst_crs="EPSG:3857",
+            resampling=Resampling.bilinear,
+            dst_nodata=np.nan,
+        )
+    return tile
+
+
+def _fill_nearest(tile: np.ndarray) -> np.ndarray:
+    """Give missing cells the nearest height, so the map shows no cliffs."""
+    missing = np.isnan(tile)
+    if missing.all():
+        return np.zeros_like(tile)
+    if not missing.any():
+        return tile
+    nearest = distance_transform_edt(missing, return_distances=False, return_indices=True)
+    return tile[tuple(nearest)]
+
+
+def render_terrain_tile(
+    cog_path: str,
+    x: int,
+    y: int,
+    z: int,
+    cache_dir: str | None = None,
+    fill_paths: list[str] | tuple = (),
+) -> bytes | None:
     """Render one terrain-RGB PNG tile (bytes) covering the given CRS tile.
 
-    Returns ``None`` if the COG does not intersect the tile or cannot be read.
+    Cells missing in ``cog_path`` are taken from ``fill_paths``, then from the
+    nearest cell. Returns ``None`` if the raster cannot be read.
     """
-    if z > MAX_TILE_ZOOM:
-        z = MAX_TILE_ZOOM
+    z = min(z, MAX_TILE_ZOOM)
 
     cache_path = None
     if cache_dir:
         cache_dir_path = Path(cache_dir)
         cache_dir_path.mkdir(parents=True, exist_ok=True)
-        src_mtime = Path(cog_path).stat().st_mtime
-        cache_path = _cache_path(cache_dir_path, cog_path, src_mtime, x, y, z)
-        # Purge stale entries occasionally.
-        _prune_cache(cache_dir_path)
+        cache_path = _cache_path(cache_dir_path, [cog_path, *fill_paths], x, y, z)
         if cache_path.exists():
             return cache_path.read_bytes()
 
-    minx, miny, maxx, maxy = _tile_mercator_bounds(x, y, z)
-    target_transform = from_bounds(minx, miny, maxx, maxy, TILE_SIZE, TILE_SIZE)
-
+    target_transform = from_bounds(*_tile_mercator_bounds(x, y, z), TILE_SIZE, TILE_SIZE)
     try:
-        with rasterio.open(cog_path) as src:
-            src_crs = resolve_crs(src.crs)
-            dst = np.empty((TILE_SIZE, TILE_SIZE), dtype=np.float32)
-            reproject(
-                source=rasterio.band(src, 1),
-                destination=dst,
-                src_transform=src.transform,
-                src_crs=src_crs,
-                dst_transform=target_transform,
-                dst_crs="EPSG:3857",
-                resampling=Resampling.bilinear,
-                dst_nodata=NODATA_ELEV,
-                init_dest_nodata=NODATA_ELEV,
-            )
+        tile = _warp(cog_path, target_transform)
+        for path in fill_paths:
+            missing = np.isnan(tile)
+            if not missing.any():
+                break
+            tile[missing] = _warp(path, target_transform)[missing]
     except Exception:
+        log.warning("Could not render tile %s/%s/%s", z, x, y, exc_info=True)
         return None
 
-    # Draw missing data flat at 0 m instead of as a pit at -10 000 m.
-    dst[dst <= NODATA_ELEV] = 0.0
-    rgb = _encode_mapbox(dst)
-    png_bytes = _to_png(rgb)
+    png_bytes = _to_png(_encode_mapbox(_fill_nearest(tile)))
 
     if cache_path is not None:
+        temporary = cache_path.with_suffix(f".{uuid.uuid4().hex}.tmp")
         try:
-            cache_path.write_bytes(png_bytes)
-        except Exception:
-            pass
+            temporary.write_bytes(png_bytes)
+            os.replace(temporary, cache_path)
+        except OSError:
+            temporary.unlink(missing_ok=True)
     return png_bytes
 
 
@@ -132,15 +158,14 @@ def _to_png(rgb: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def _prune_cache(cache_dir: Path) -> None:
-    try:
-        now = datetime.now(timezone.utc).timestamp()
-        for f in cache_dir.iterdir():
-            if f.is_file() and f.name.endswith(".png"):
-                try:
-                    if now - f.stat().st_mtime > CACHE_MAXAGE_SECONDS:
-                        f.unlink(missing_ok=True)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+def prune_cache(cache_dir: Path) -> None:
+    """Delete cached tiles older than a week."""
+    if not cache_dir.is_dir():
+        return
+    now = datetime.now(timezone.utc).timestamp()
+    for f in cache_dir.iterdir():
+        try:
+            if f.suffix in (".png", ".tmp") and now - f.stat().st_mtime > CACHE_MAXAGE_SECONDS:
+                f.unlink(missing_ok=True)
+        except OSError:
+            log.warning("Could not delete %s", f, exc_info=True)

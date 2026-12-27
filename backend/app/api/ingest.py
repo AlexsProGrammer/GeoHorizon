@@ -11,6 +11,7 @@ from shapely.geometry import mapping
 from sqlalchemy import select
 
 from app.core.db import SessionLocal
+from app.core.settings import IMPORT_DIR
 from app.models.gis import Dataset
 from app.worker import celery_app
 from app.worker.ingestion_tasks import (
@@ -18,8 +19,6 @@ from app.worker.ingestion_tasks import (
     process_elevation_file,
     process_vector_file,
 )
-
-IMPORT_DIR = Path("/data/import")
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 

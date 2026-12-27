@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.3.1] - Unreleased
+API and background jobs (audit plan 04). **Do not release yet:** the frontend still uses the old API
+and does not work with this version until audit plan 05 is done.
+
+### Changed
+- Both modes now calculate with the new horizon engine, each as one task. The Celery chord, the
+  shared `.npy` files and the horizon data in Redis are gone.
+- **API (breaking):**
+  - Requests take `dataset` (the file name of an imported raster) instead of `cog_path`, and reject
+    unknown fields.
+  - `POST /viewshed/point` and `/area-search` return 202 with `task_id` and `warnings`.
+  - `GET /viewshed/status/{id}` returns the job record (`state`, `progress`, `step`, `error`). The
+    WebSocket sends the same record.
+  - `GET /viewshed/result/{id}` returns 409 while unfinished and 410 after failure or cancellation.
+  - `GET /viewshed/datasets` replaces `/bounds`.
+  - Terrain tiles moved to `/viewshed/terrain/{dataset}/{z}/{x}/{y}.png`.
+  - `/viewshed/start`, `/area-result` and `/overlay` are removed.
+- Results are stored in `data/results/` and deleted after 7 days (`RESULT_MAX_AGE_DAYS`). They no
+  longer go to Redis.
+- Docker: database and API listen on localhost only, Redis publishes no port, and the worker runs 2
+  processes with `VIEWSHED_THREADS` threads each (default 4). `WORKER_CONCURRENCY` and
+  `VIEWSHED_ENGINE` are no longer used by the services.
+
+The files `area_*.json`, `point_*.json` and `viewshed_*.tif` in `data/processed` are no longer used
+and can be deleted by hand.
+
+### Fixed
+- Every calculation ends as success, failure or cancelled. A job whose worker was killed is reported
+  as failed after 60 seconds instead of loading forever.
+- Cancel stops the calculation without `SIGKILL`.
+- Invalid or oversized requests are rejected with a 422 message before anything is queued.
+- The WebSocket sends the current state on connect, so no update can be missed, and ends when the
+  browser disconnects.
+- Terrain tiles fill missing cells from far datasets or the nearest height instead of leaving cliffs.
+
+### Added
+- Warnings for missing obstacle data and short horizon data in the results.
+- `dataset` option for `GET /viewshed/elevation`.
+- Test dependencies `fakeredis[lua]` and `httpx` (rebuild the backend image).
+
 ## [0.3.0] - Unreleased
 New horizon engine (audit plan 03). **Do not release yet:** 0.3.0 also needs plans 04 (API and
 jobs) and 05 (frontend). Until then the app still calculates with the old engine.

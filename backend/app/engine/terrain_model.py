@@ -6,6 +6,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import rasterio
@@ -17,12 +18,12 @@ from shapely.geometry import box
 from shapely.ops import transform as shp_transform
 from sqlalchemy import select
 
+from app.core.settings import PROCESSED_DIR
 from app.engine.coverage import coverage_warnings
 from app.engine.dsm_builder import build_dsm, crop_dem_window, fetch_obstacles
-from app.engine.geo import resolve_crs
+from app.engine.geo import DatasetError, resolve_crs
 from app.models.gis import Dataset
 
-PROCESSED_DIR = Path("/data/processed")
 # A 30 m tree at this distance covers 0.11 degrees; farther obstacles are ignored.
 NEAR_MARGIN_M = 15_000.0
 FAR_CELL_M = 50.0
@@ -55,7 +56,7 @@ class TerrainModel:
 def _grid(data: np.ndarray, transform) -> Grid:
     rotated = transform.b or transform.d
     if rotated or transform.e >= 0 or not math.isclose(transform.a, -transform.e, rel_tol=1e-6):
-        raise ValueError("The elevation data must be north-up with square cells. Import it again.")
+        raise DatasetError("The elevation data must be north-up with square cells. Import it again.")
     return Grid(data=data, x0=transform.c, y0=transform.f, cell=transform.a)
 
 
@@ -86,15 +87,17 @@ def build_terrain_model(
     building_height: float,
     *,
     processed_dir: Path = PROCESSED_DIR,
+    checkpoint: Callable[[], None] = lambda: None,
 ) -> TerrainModel:
     """Load the grids for observers inside ``area_4326`` (shapely, WGS84).
 
     ``dataset`` is the file name of the detailed elevation raster. Datasets
-    imported with the role ``far`` extend the horizon beyond it.
+    imported with the role ``far`` extend the horizon beyond it. ``checkpoint``
+    runs between the loading steps and may raise to abort.
     """
     path = Path(processed_dir) / dataset
     if Path(dataset).name != dataset or not path.is_file():
-        raise ValueError(f"Unknown elevation dataset: {dataset}")
+        raise DatasetError(f"Unknown elevation dataset: {dataset}")
     with rasterio.open(path) as src:
         crs = resolve_crs(src.crs)
 
@@ -106,10 +109,12 @@ def build_terrain_model(
 
     data, transform, _ = crop_dem_window(str(path), around(NEAR_MARGIN_M))
     terrain = _grid(data, transform)
+    checkpoint()
 
     to_wgs84 = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
     near_area = shp_transform(to_wgs84.transform, box(*around(NEAR_MARGIN_M)))
     buildings, forests = fetch_obstacles(db, near_area)
+    checkpoint()
     surface, building_mask = build_dsm(
         data, transform, buildings, forests, crs=crs,
         tree_height=tree_height, building_height=building_height,
@@ -125,6 +130,7 @@ def build_terrain_model(
         .order_by(Dataset.cell_size_m)
     ).scalars()
     for name in [*far_names, dataset]:
+        checkpoint()
         source = Path(processed_dir) / name
         if source.is_file():
             _fill_far(far, far_transform, crs, source)

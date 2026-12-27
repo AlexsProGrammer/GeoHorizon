@@ -24,6 +24,8 @@ from app.engine.terrain_model import TerrainModel
 __all__ = ["SearchCancelled", "sample_grid_points", "score_points"]
 
 CHUNK = 128
+# A full-circle view is slow, so cancelling is also checked inside a chunk.
+CANCEL_EVERY = 16
 # A position without elevation data.
 NO_DATA = {
     "score": None, "known_fraction": 0.0, "mean_horizon_deg": None,
@@ -49,12 +51,14 @@ def sample_grid_points(search_area, grid_step_m: float) -> list[tuple]:
     ys = np.arange(miny, maxy + grid_step_m * 1e-9, grid_step_m)
     if xs.size == 0 or ys.size == 0:
         return []
-    # Column-major so the ordering matches the previous x-outer/y-inner loop.
-    gx, gy = np.meshgrid(xs, ys, indexing="ij")
-    gx = gx.ravel()
-    gy = gy.ravel()
-    inside = shapely.contains_xy(search_area, gx, gy)
-    return list(zip(gx[inside].tolist(), gy[inside].tolist()))
+    # One column at a time: a thin area with a large bounding box must not
+    # allocate the whole box.
+    shapely.prepare(search_area)
+    points: list[tuple] = []
+    for x in xs.tolist():
+        inside = ys[shapely.contains_xy(search_area, x, ys)]
+        points.extend((x, y) for y in inside.tolist())
+    return points
 
 
 def score_points(
@@ -88,12 +92,14 @@ def score_points(
     stop = threading.Event()
 
     def score_chunk(start: int) -> int:
-        if stop.is_set() or (is_cancelled is not None and is_cancelled()):
-            stop.set()
-            return 0
         end = min(start + CHUNK, total)
         out = empty_result(azimuths.size)
         for i in range(start, end):
+            if (i - start) % CANCEL_EVERY == 0 and (
+                stop.is_set() or (is_cancelled is not None and is_cancelled())
+            ):
+                stop.set()
+                return i - start
             x, y = xy[i]
             ground = ground_height(model.terrain, x, y)
             if np.isnan(ground):

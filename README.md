@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.4.2 · [Changelog](./CHANGELOG.md)
+Version 0.4.3 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -60,6 +60,9 @@ unknown, there is no score.
 - Buildings and vegetation more than 15 km away are ignored; only the terrain counts there.
 - Access rights are not checked: a good spot may be private land.
 - An area search is limited to 40 × 40 km and 50,000 positions.
+- A point view draws at most 50,000 dots; a finer spacing is widened.
+- In area searches with a view wider than 90°, rays are 1° or 2° apart instead of 0.5°. Only the
+  listed best spots are calculated every 0.5°.
 
 [docs/field-check.md](./docs/field-check.md) records how the answers compare with real places.
 
@@ -119,7 +122,9 @@ If `up` reports that `preflight` failed:
 
 ### Memory
 
-The worker is limited to 8 GB (`WORKER_MEMORY_LIMIT`) and runs up to two jobs at once. Measured:
+The calculation worker is limited to 8 GB (`WORKER_MEMORY_LIMIT`) and runs up to two calculations at
+once. Imports run one at a time in a second worker with its own limit (`IMPORTER_MEMORY_LIMIT`, 8 GB).
+Measured:
 
 | Job | Peak memory |
 |---|---|
@@ -127,7 +132,7 @@ The worker is limited to 8 GB (`WORKER_MEMORY_LIMIT`) and runs up to two jobs at
 | Largest search area on a 43 × 44 km file with 5 m cells | 1.9 GB |
 
 A detailed file that extends 15 km beyond a 40 × 40 km search area needs about 5 GB at 5 m cells,
-and a large `.pbf` import can need more. If the worker is stopped for using too much, raise the
+and a large `.pbf` import can need more. If a worker is stopped for using too much, raise its
 limit or search a smaller area.
 
 ## Data guide
@@ -200,6 +205,9 @@ This download needs the internet. For another schema, adapt `frontend/public/sty
   cover the area.
 - Import `.pbf` files again if they were imported before version 0.4.0.
 
+**"The calculation service is not running" or "The import service is not running":** look at the
+log of the `worker` or `importer` container (`... logs worker`). `GET /status` shows what is missing.
+
 **The map is empty:** `data/pmtiles/basemap.pmtiles` is missing.
 
 **`docker compose` says variables are not set:** add `--env-file .env`.
@@ -257,18 +265,22 @@ The answer is 202 with `{ "task_id": "…", "warnings": [] }`.
 | `GET /viewshed/result/{task_id}` | 200 result, 409 not finished, 410 failed or cancelled, 404 unknown |
 | `POST /viewshed/cancel/{task_id}` | Stops the calculation |
 | `WS /ws/progress/{task_id}` | The job record, then every change; closes with 1000 when final, 4404 if unknown |
+| `GET /status` | `database`, `redis`, `calculations`, `imports`: each `true` or `false` |
+
+A queued job also has `worker_available`; it is `false` when no worker is running to start it.
 
 A point result has the type `PointView` (summary, horizon per azimuth, map dots). An area result is
 a GeoJSON `FeatureCollection` of scored positions; `best` and `best_view` hold the indices of up to
 10 positions with the most open sky and the farthest view, at least `max(3 × grid step, 200 m)`
-apart, and `meta.skipped` counts the positions left out per reason. Results are kept in
+apart, and `meta.skipped` counts the positions left out per reason. A point result gives the dot
+spacing used in `meta.display_spacing_m`. Results are kept in
 `data/results/` for 7 days.
 
 ### Map data
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /viewshed/datasets` | Elevation datasets with their coverage, and the area limits |
+| `GET /viewshed/datasets` | Elevation datasets with their coverage, the area limits and the measured speed (`limits.rays_per_s`) |
 | `GET /viewshed/elevation?lng=&lat=&dataset=` | `{ "elevation": 576.67 }`, or `null` without data |
 | `GET /viewshed/terrain/{dataset}/{z}/{x}/{y}.png` | Terrain-RGB tile for the 3D terrain |
 | `GET /viewshed/obstacles/{z}/{x}/{y}.pbf` | Vector tile (zoom ≥ 12) with the layers `vegetation` and `buildings` |
@@ -287,7 +299,8 @@ Set in `.env` (see `.env.example`). Recreate the containers (`up -d`) after a ch
 | `RESULT_MAX_AGE_DAYS` | Age after which result files are deleted (default 7) |
 | `FRONTEND_PORT` | Production: published port (default 3002) |
 | `APP_UID`, `APP_GID` | Production: user that owns `data/` (default 1000) |
-| `WORKER_MEMORY_LIMIT` | Production: memory limit of the worker (default 8g) |
+| `WORKER_MEMORY_LIMIT` | Production: memory limit of the calculation worker (default 8g) |
+| `IMPORTER_MEMORY_LIMIT` | Production: memory limit of the import worker (default 8g) |
 
 ## Development
 

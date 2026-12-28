@@ -12,10 +12,11 @@ from pyproj import Transformer
 from rasterio.transform import Affine, from_origin
 from shapely.geometry import Point, Polygon
 
+from app.core import settings
 from app.engine import area_search, terrain_model
-from app.engine.area_search import SearchCancelled, score_points
+from app.engine.area_search import SearchCancelled, area_ray_step, score_points
 from app.engine.geo import OutsideDatasetError
-from app.engine.horizon import to_wgs84
+from app.engine.horizon import to_wgs84, view_azimuths
 from app.engine.sightlines import point_view, ring_rays
 from app.worker.raster_import import _check_grid
 from tests import terrain
@@ -33,14 +34,23 @@ def grid_points(count: int) -> list[tuple]:
     return [(terrain.OBSERVER_X + e, terrain.OBSERVER_Y + n) for e, n in offsets]
 
 
-def test_thread_count_does_not_change_the_result():
+@pytest.mark.parametrize(
+    "fov, rays", [(5, 11), (90, 181), (91, 92), (180, 181), (181, 92), (360, 180)]
+)
+def test_a_position_never_needs_more_than_181_rays(fov, rays):
+    assert view_azimuths(270.0, fov, area_ray_step(fov)).size == rays
+
+
+@pytest.mark.parametrize("fov", [40.0, 360.0])
+def test_thread_count_and_block_size_do_not_change_the_result(fov):
+    params = {**PARAMS, "fov": fov}
     model = make_model(terrain.random_hills(seed=3))
     points = grid_points(400)
     progress = []
 
-    one = score_points(model, points, PARAMS, threads=1)
+    one = score_points(model, points, params, threads=1)
     eight = score_points(
-        model, points, PARAMS, threads=8, on_progress=lambda *p: progress.append(p)
+        model, points, params, threads=8, on_progress=lambda *p: progress.append(p)
     )
 
     assert one == eight
@@ -186,3 +196,40 @@ def test_sample_grid_points_inside_polygon():
     # Only strictly interior positions (25/50/75 on both axes) are kept.
     assert len(points) == 9
     assert all(polygon.contains(Point(p)) for p in points)
+
+
+def _wide_flat_model():
+    """100 x 100 km of flat ground in 100 m cells, so that 50 km of dots fit."""
+    cells = 1100
+    grid = terrain_model.Grid(
+        data=np.zeros((cells, cells), dtype=np.float32),
+        x0=terrain.OBSERVER_X - 55_000.0, y0=terrain.OBSERVER_Y + 55_000.0, cell=100.0,
+    )
+    return terrain_model.TerrainModel(
+        terrain=grid, surface=grid, building_mask=np.zeros(grid.data.shape, dtype=bool),
+        far=grid, crs=UTM32, warnings=[],
+    )
+
+
+@pytest.mark.parametrize("fov", [40.0, 360.0])
+def test_the_number_of_dots_is_limited(fov):
+    lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
+    params = {**PARAMS, "fov": fov, "radius_km": 50.0, "display_spacing_m": 10.0}
+
+    result = point_view(_wide_flat_model(), lng, lat, params)
+
+    spacing = result["meta"]["display_spacing_m"]
+    assert 0 < result["meta"]["count"] <= settings.MAX_DOTS
+    assert spacing > 10.0
+    (warning,) = [w for w in result["meta"]["warnings"] if w["code"] == "SPACING_WIDENED"]
+    assert warning["params"] == {"spacing_m": spacing}
+    assert f"{spacing:g} m apart" in warning["message"]
+
+
+def test_a_spacing_within_the_limit_is_kept():
+    lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
+
+    result = point_view(make_model(terrain.flat()), lng, lat, {**PARAMS, "display_spacing_m": 50.0})
+
+    assert result["meta"]["display_spacing_m"] == 50.0
+    assert result["meta"]["warnings"] == []

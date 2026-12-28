@@ -20,7 +20,8 @@ from pyproj import Transformer
 from shapely.geometry import box
 from starlette.websockets import WebSocketDisconnect
 
-from app.api import viewshed, ws
+from app import main, worker
+from app.api import ingest, viewshed, ws
 from app.core import jobs, results, settings
 from app.engine import area_search, terrain_model
 from app.engine.access import Access
@@ -184,7 +185,7 @@ def test_cancelling_a_running_job_stops_within_a_chunk(data, monkeypatch):
 
     viewshed_tasks.run_area_search(job_id, viewshed.AreaSearchRequest(**AREA).model_dump())
 
-    assert len(traced) == area_search.CANCEL_EVERY
+    assert len(traced) <= area_search.CANCEL_EVERY
     assert jobs.get(job_id)["state"] == "CANCELLED"
     assert not results.result_path(job_id).exists()
 
@@ -346,3 +347,121 @@ def test_websocket_forwards_updates_and_releases_redis_on_disconnect(client):
         while subscribers() and time.time() < deadline:
             time.sleep(0.05)
         assert subscribers() == 0
+
+
+@pytest.mark.parametrize("fov", [40, 360])
+def test_the_best_spots_of_a_wide_view_are_calculated_again_finely(data, monkeypatch, fov):
+    east, north = np.meshgrid(np.arange(1200), np.arange(1200))
+    hills = 100.0 + 25.0 * np.sin(east / 17.0) * np.cos(north / 23.0)
+    _write(settings.PROCESSED_DIR / "near.tif", hills, 10.0, X - 6000, Y + 6000)
+    calls = []
+    real = viewshed_tasks.score_points
+
+    def spy(model, points, params, **kwargs):
+        features = real(model, points, params, **kwargs)
+        calls.append((kwargs.get("ray_step"), [dict(f["properties"]) for f in features], features))
+        return features
+
+    monkeypatch.setattr(viewshed_tasks, "score_points", spy)
+    job_id = jobs.create("area")
+    request = viewshed.AreaSearchRequest(**{**AREA, "fov": fov, "search_area": square(400)})
+
+    viewshed_tasks.run_area_search(job_id, request.model_dump())
+
+    result = json.loads(results.result_path(job_id).read_text())
+    listed = sorted(set(result["best"]) | set(result["best_view"]))
+    if fov <= 90:
+        assert len(calls) == 1
+        return
+    _, (step, fine, fine_features) = calls
+    assert step == 0.5 and len(fine) == len(listed)
+    for index, properties, feature in zip(listed, fine, fine_features):
+        kept = result["features"][index]
+        assert kept["geometry"] == feature["geometry"]
+        assert {k: v for k, v in kept["properties"].items() if k != "path_distance_m"} == properties
+        assert "path_distance_m" in kept["properties"]
+
+
+def test_the_speed_of_area_searches_is_remembered(client):
+    def speed():
+        return client.get("/viewshed/datasets").json()["limits"]["rays_per_s"]
+
+    assert speed() is None
+    client.post("/viewshed/area-search", json=AREA)
+    assert speed() > 0
+
+    jobs.client.set("speed:area", 1000.0)
+    jobs.record_speed(3000.0)
+    assert speed() == 2000.0
+
+
+@pytest.mark.parametrize("kind, queue", [("point", "celery"), ("area", "celery"), ("import", "imports")])
+def test_a_queued_job_says_whether_its_worker_is_there(redis_server, kind, queue):
+    job_id = jobs.create(kind)
+    assert jobs.current(job_id)["worker_available"] is False
+
+    jobs.beat_worker([queue])
+
+    assert jobs.current(job_id)["worker_available"] is True
+    assert 0 < jobs.client.ttl(f"worker:{queue}") <= settings.WORKER_TTL_S
+    jobs.update(job_id, 5, "Working")
+    assert "worker_available" not in jobs.current(job_id)
+
+
+def test_the_websocket_reports_a_worker_that_disappears(client, monkeypatch):
+    monkeypatch.setattr(ws, "JOB_HEARTBEAT_S", 0.1)
+    jobs.beat_worker(["celery"])
+    job_id = jobs.create("area")
+
+    with client.websocket_connect(f"/ws/progress/{job_id}") as socket:
+        assert socket.receive_json()["worker_available"] is True
+        jobs.forget_worker(["celery"])
+        record = socket.receive_json()
+        assert (record["state"], record["worker_available"]) == ("QUEUED", False)
+        jobs.cancel(job_id)
+        assert socket.receive_json()["state"] == "CANCELLED"
+
+
+def test_health_needs_no_worker_and_status_reports_it(client, monkeypatch):
+    class Database(_Session):
+        def execute(self, *_):
+            return None
+
+    monkeypatch.setattr(main, "SessionLocal", Database)
+
+    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/status").json() == {
+        "database": True, "redis": True, "calculations": False, "imports": False,
+    }
+    jobs.beat_worker(["celery"])
+    assert client.get("/status").json()["calculations"] is True
+    assert client.get("/status").json()["imports"] is False
+
+
+def test_imports_have_their_own_queue():
+    def queue(name):
+        route = celery_app.amqp.router.route({}, name)
+        return route["queue"].name if "queue" in route else celery_app.conf.task_default_queue
+
+    assert queue("ingestion.process_elevation_file") == "imports"
+    assert queue("ingestion.process_vector_file") == "imports"
+    assert queue("viewshed.point_view") == "celery"
+    assert queue("viewshed.area_search") == "celery"
+
+
+def test_a_missing_import_folder_is_empty(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest, "IMPORT_DIR", tmp_path / "missing")
+
+    assert client.get("/ingest/scan").json() == {"files": []}
+
+
+def test_the_cleanup_also_prunes_the_terrain_cache(data):
+    settings.TERRAIN_CACHE_DIR.mkdir(parents=True)
+    old, new = settings.TERRAIN_CACHE_DIR / "old.png", settings.TERRAIN_CACHE_DIR / "new.png"
+    for path in (old, new):
+        path.write_bytes(b"")
+    os.utime(old, (0, 0))
+
+    worker.clean_up()
+
+    assert not old.exists() and new.exists()

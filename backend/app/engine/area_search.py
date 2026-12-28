@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,9 +22,13 @@ from app.engine.horizon import (
 from app.engine.scoring import summarize
 from app.engine.terrain_model import TerrainModel
 
-__all__ = ["SearchCancelled", "sample_grid_points", "score_points"]
+__all__ = ["SearchCancelled", "area_ray_step", "sample_grid_points", "score_points"]
 
+# Positions are handed to the threads in blocks of at most this many ...
 CHUNK = 128
+MIN_CHUNK = 4
+# ... and of about this many rays, so that wide views use all threads too.
+CHUNK_RAYS = 10_000
 # A full-circle view is slow, so cancelling is also checked inside a chunk.
 CANCEL_EVERY = 16
 # A position without elevation data.
@@ -36,6 +41,13 @@ NO_DATA = {
 
 class SearchCancelled(Exception):
     pass
+
+
+def area_ray_step(fov: float) -> float:
+    """Degrees between the rays of an area search: at most 181 rays per position."""
+    if fov <= 90.0:
+        return 0.5
+    return 1.0 if fov <= 180.0 else 2.0
 
 
 def sample_grid_points(search_area, grid_step_m: float) -> list[tuple]:
@@ -67,18 +79,24 @@ def score_points(
     params: Mapping,
     *,
     threads: int | None = None,
+    ray_step: float | None = None,
     on_progress: Callable[[int, int], None] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """One GeoJSON point feature per ``(x, y)`` in the model CRS, in the same order.
 
-    ``params`` holds the request fields. ``on_progress(done, total)`` runs in the
+    ``params`` holds the request fields; ``ray_step`` defaults to
+    ``area_ray_step`` of its view. ``on_progress(done, total)`` runs in the
     calling thread; ``is_cancelled`` must be safe to call from any thread.
     """
     if not points:
         return []
     total = len(points)
-    azimuths = view_azimuths(params["azimuth"], params["fov"])
+    azimuths = view_azimuths(
+        params["azimuth"], params["fov"], ray_step or area_ray_step(params["fov"])
+    )
+    threads = threads or os.cpu_count() or 1
+    chunk = max(MIN_CHUNK, min(CHUNK, CHUNK_RAYS // azimuths.size, math.ceil(total / (threads * 4))))
     target = params["target_altitude_deg"]
     horizon_m = params["horizon_km"] * 1000.0
     view_m = params["radius_km"] * 1000.0
@@ -92,7 +110,7 @@ def score_points(
     stop = threading.Event()
 
     def score_chunk(start: int) -> int:
-        end = min(start + CHUNK, total)
+        end = min(start + chunk, total)
         out = empty_result(azimuths.size)
         for i in range(start, end):
             if (i - start) % CANCEL_EVERY == 0 and (
@@ -122,8 +140,8 @@ def score_points(
         return end - start
 
     done = 0
-    with ThreadPoolExecutor(max_workers=threads or os.cpu_count() or 1) as pool:
-        futures = [pool.submit(score_chunk, start) for start in range(0, total, CHUNK)]
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        futures = [pool.submit(score_chunk, start) for start in range(0, total, chunk)]
         try:
             for future in as_completed(futures):
                 done += future.result()

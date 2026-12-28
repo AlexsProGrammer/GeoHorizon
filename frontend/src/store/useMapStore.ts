@@ -17,7 +17,13 @@ import {
 } from '../services/api'
 import { estimateGridPointCount, pointInCoverage } from '../services/geometry'
 import { FINAL_STATES, isRunning } from '../services/jobTracker'
-import { areaLimitError, buildRequest, type Settings } from '../services/request'
+import {
+  areaLimitError,
+  buildRequest,
+  SCORING_END,
+  SCORING_START,
+  type Settings,
+} from '../services/request'
 import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
 import type { SharedView } from '../services/share'
 
@@ -42,6 +48,8 @@ interface JobSlice {
   connectionLost: boolean
   resultError: string | null
   warnings: Warning[] // of the running job
+  workerMissing: boolean // queued, and no worker to start it
+  scoringSince: { progress: number; at: number } | null // for the remaining time
 }
 
 const NO_JOB: JobSlice = {
@@ -53,6 +61,8 @@ const NO_JOB: JobSlice = {
   connectionLost: false,
   resultError: null,
   warnings: [],
+  workerMissing: false,
+  scoringSince: null,
 }
 
 /** The calculation and result of one mode. */
@@ -123,6 +133,7 @@ export interface MapState extends Settings, ViewSettings {
   dismissJob: () => void
   reset: () => void
   loadDatasets: () => Promise<void>
+  refreshLimits: () => Promise<void>
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -347,15 +358,24 @@ export const useMapStore = create<MapState>((set, get) => {
     applyJob: (record) => {
       const mode = modeOf(record.id)
       if (!mode) return
-      const { jobState } = get().runs[mode]
+      const { jobState, scoringSince } = get().runs[mode]
       if (jobState && FINAL_STATES.has(jobState)) return
+      const scoring = mode === 'area' && record.state === 'RUNNING' &&
+        record.progress >= SCORING_START && record.progress < SCORING_END
       patch(mode, {
+        workerMissing: record.state === 'QUEUED' && record.worker_available === false,
+        scoringSince:
+          scoringSince ?? (scoring ? { progress: record.progress, at: Date.now() } : null),
         jobState: record.state,
         progress: record.progress,
         step: record.step,
         errorMessage: record.error,
       })
-      if (record.state === 'SUCCESS') void get().loadResult(mode)
+      if (record.state === 'SUCCESS') {
+        void get().loadResult(mode)
+        // The server has a new speed for the expected time of the next search.
+        if (mode === 'area') void get().refreshLimits()
+      }
     },
 
     loseJob: (taskId, errorMessage) => {
@@ -404,6 +424,15 @@ export const useMapStore = create<MapState>((set, get) => {
         chartAzimuth: null,
         notice: null,
       })
+    },
+
+    refreshLimits: async () => {
+      try {
+        const { limits } = await fetchDatasets()
+        if (limits) set({ limits })
+      } catch {
+        // Only the estimate stays as it was.
+      }
     },
 
     loadDatasets: async () => {

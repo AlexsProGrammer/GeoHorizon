@@ -59,7 +59,11 @@ function ImportRow({ file }: { file: ImportFile }) {
       </div>
       {running && (
         <div className="mt-1">
-          <p className="text-zinc-600">{job.step}</p>
+          <p className="text-zinc-600">
+            {job.state === 'QUEUED' && job.worker_available === false
+              ? 'The import service is not running'
+              : job.step}
+          </p>
           <progress value={job.progress} max={100} className="h-1.5 w-full accent-emerald-600" />
         </div>
       )}

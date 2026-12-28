@@ -114,14 +114,31 @@ services:
       <<: *backend-env
       VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
       RESULT_MAX_AGE_DAYS: ${RESULT_MAX_AGE_DAYS:-7}
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2 -Q celery -n worker@%h
     mem_limit: ${WORKER_MEMORY_LIMIT:-8g}
     depends_on:
       # The API creates and migrates the tables.
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping -d worker@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+
+  # Imports have their own worker, so that they never block calculations.
+  importer:
+    <<: *backend
+    environment: *backend-env
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=1 -Q imports -n importer@%h
+    mem_limit: ${IMPORTER_MEMORY_LIMIT:-8g}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping -d importer@$$HOSTNAME --timeout 10"]
       interval: 60s
       timeout: 30s
       retries: 3

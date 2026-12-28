@@ -27,7 +27,7 @@ from app.engine.terrain_model import FAR_CELL_M, Grid, TerrainModel
 # Points per second with 4 threads on the development machine. CI machines are
 # slower and vary, so only a drop below 1/MAX_SLOWDOWN of this fails. After an
 # intended change of speed, run the benchmark and update the value.
-BASELINE_POINTS_PER_S = 500.0
+BASELINE_POINTS_PER_S = {40.0: 500.0, 360.0: 120.0}  # by field of view
 MAX_SLOWDOWN = 3.0
 
 SIZE = 4000
@@ -38,7 +38,7 @@ TREE_HEIGHT_M = 30.0
 WEST, SOUTH = 750_000.0, 5_290_000.0
 
 PARAMS = {
-    "azimuth": 270.0, "fov": 40.0, "target_altitude_deg": 2.0, "horizon_km": HORIZON_KM,
+    "azimuth": 270.0, "target_altitude_deg": 2.0, "horizon_km": HORIZON_KM,
     "radius_km": 10.0, "observer_height": 1.8,
 }
 
@@ -113,18 +113,21 @@ def main(argv: list[str] | None = None) -> int:
     model = build_model()
     positions = observer_positions(args.points)
 
-    start = time.perf_counter()
-    score_points(model, positions, PARAMS, threads=args.threads)
-    elapsed = time.perf_counter() - start
-    rate = args.points / elapsed
+    slow = False
+    for fov, baseline in BASELINE_POINTS_PER_S.items():
+        start = time.perf_counter()
+        score_points(model, positions, {**PARAMS, "fov": fov}, threads=args.threads)
+        elapsed = time.perf_counter() - start
+        rate = args.points / elapsed
+        slow = slow or rate < baseline / MAX_SLOWDOWN
 
-    print(f"Points      : {args.points}, {PARAMS['fov']:g}° view, {args.threads} threads")
-    print(f"Time        : {elapsed:.2f} s")
-    print(f"Speed       : {rate:.0f} points/s (stored: {BASELINE_POINTS_PER_S:.0f})")
+        print(f"Points      : {args.points}, {fov:g}° view, {args.threads} threads")
+        print(f"Time        : {elapsed:.2f} s")
+        print(f"Speed       : {rate:.0f} points/s (stored: {baseline:.0f})")
     print(f"Peak memory : {peak_memory_mb():.0f} MB")
 
-    if args.check and rate < BASELINE_POINTS_PER_S / MAX_SLOWDOWN:
-        print(f"FAIL: more than {MAX_SLOWDOWN:g}x slower than the stored value")
+    if args.check and slow:
+        print(f"FAIL: more than {MAX_SLOWDOWN:g}x slower than a stored value")
         return 1
     return 0
 

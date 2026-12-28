@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.4.3] - Unreleased
+Job limits and reliability (audit 2 plan 02).
+
+**Upgrading:**
+- Let running imports finish first, and start an import that was interrupted by the upgrade again.
+- Rebuild and start the containers. There is a new one, `importer`:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. No data changes.
+- A worker that you start yourself now needs `-Q celery` (calculations) or `-Q imports`.
+
+### Added
+- Imports run in their own worker and no longer block calculations. `IMPORTER_MEMORY_LIMIT` sets its
+  memory limit in production.
+- The interface says when the calculation or import service is not running, instead of waiting for a
+  free worker.
+- `GET /status` reports the database, Redis and both workers. `/health` still covers the API only.
+- Area searches show the expected time before the start (from the second search on) and the
+  remaining time while running.
+
+### Changed
+- Area searches with a wide view use one ray every 1° (above 90°) or 2° (above 180°). The listed best
+  spots are calculated again every 0.5°; other positions can differ slightly from before.
+- A point view draws at most 50,000 dots and widens their spacing with a warning.
+- An area search may run for 30 minutes instead of 10.
+- The benchmark also measures a 360° search.
+
+### Fixed
+- The largest accepted 360° searches were stopped before they finished.
+- Small 360° searches used only one thread.
+- A small dot spacing created results of hundreds of MB.
+- The terrain tile cache was only cleaned when the API started, the migration path only worked in
+  Docker, and the import list failed without a `data/import` folder.
+
 ## [0.4.2] - Unreleased
 Map stability and safe results (audit 2 plan 01).
 

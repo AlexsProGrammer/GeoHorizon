@@ -39,6 +39,8 @@ def _classify(name: str) -> str:
 
 
 def _importable() -> list[Path]:
+    if not IMPORT_DIR.is_dir():
+        return []
     return [
         path
         for path in sorted(IMPORT_DIR.iterdir())
@@ -138,4 +140,5 @@ def status(task_id: UUID):
         "step": job["step"],
         "result": job.get("result"),
         "error": job["error"],
+        "worker_available": job.get("worker_available"),
     }

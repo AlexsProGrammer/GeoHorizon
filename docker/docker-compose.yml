@@ -83,7 +83,32 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2 -Q celery -n worker@%h
+    restart: unless-stopped
+
+  # Imports have their own worker, so that they never block calculations.
+  importer:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+      target: dev
+    container_name: geohorizon-importer
+    volumes:
+      - ../data:/data
+      - ../backend:/app
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
+    networks:
+      - horizon-net
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=1 -Q imports -n importer@%h
     restart: unless-stopped
 
   frontend:

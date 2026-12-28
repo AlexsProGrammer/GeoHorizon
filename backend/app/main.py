@@ -1,4 +1,6 @@
+import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
@@ -6,21 +8,29 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.api.ingest import router as ingest_router
 from app.api.viewshed import router as viewshed_router
 from app.api.ws import router as ws_router
-from app.core.settings import TERRAIN_CACHE_DIR, TILES_DIR
+from app.core import jobs
+from app.core.db import SessionLocal
+from app.core.settings import (
+    CALCULATION_QUEUE,
+    IMPORT_QUEUE,
+    TERRAIN_CACHE_DIR,
+    TILES_DIR,
+)
 from app.engine.terrain_tiles import prune_cache
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 TILES_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def run_migrations() -> None:
-    cfg = Config("alembic.ini")
-    cfg.set_main_option(
-        "script_location", "/app/alembic"
-    )
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     command.upgrade(cfg, "head")
 
 
@@ -31,7 +41,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoHorizon API", version="0.4.2", lifespan=lifespan)
+app = FastAPI(title="GeoHorizon API", version="0.4.3", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError):
@@ -49,4 +59,30 @@ app.include_router(ws_router)
 
 @app.get("/health")
 async def health():
+    # Only the API itself: Docker starts the workers once this succeeds.
     return {"status": "ok"}
+
+
+def _answers(check) -> bool:
+    try:
+        return bool(check())
+    except Exception:
+        logging.getLogger(__name__).warning("Status check failed", exc_info=True)
+        return False
+
+
+def _database() -> bool:
+    with SessionLocal() as session:
+        session.execute(text("SELECT 1"))
+    return True
+
+
+@app.get("/status")
+def status():
+    """Which parts of the service are there."""
+    return {
+        "database": _answers(_database),
+        "redis": _answers(jobs.client.ping),
+        "calculations": _answers(lambda: jobs.worker_available(CALCULATION_QUEUE)),
+        "imports": _answers(lambda: jobs.worker_available(IMPORT_QUEUE)),
+    }

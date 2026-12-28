@@ -142,7 +142,7 @@ Visible ground   Farthest point   Widest open section   Data checked
 
 ### Visible ground
 
-- Show visible ground as a shaded area instead of thousands of dots (audit H5). Dots can stay as an option.
+- Show visible ground as a shaded area instead of thousands of dots. Dots can stay as an option.
 - The green dots on treetops are confusing: they mean that the treetops are visible. Use a separate shade or explain it in the legend.
 
 ### Skyline chart

@@ -24,8 +24,11 @@ def _client() -> redis.Redis:
     return redis.from_url(REDIS_URL, decode_responses=True)
 
 
-async def _forward(websocket: WebSocket, pubsub, job_id: str) -> None:
-    """Send updates until the job reaches a final state."""
+async def _forward(websocket: WebSocket, pubsub, job_id: str, available: bool | None) -> None:
+    """Send updates until the job reaches a final state.
+
+    ``available`` is what the client was last told about the worker of a queued job.
+    """
     loop = asyncio.get_running_loop()
     next_check = loop.time() + JOB_HEARTBEAT_S
     while True:
@@ -37,8 +40,13 @@ async def _forward(websocket: WebSocket, pubsub, job_id: str) -> None:
         if loop.time() >= next_check:
             next_check = loop.time() + JOB_HEARTBEAT_S
             # Fails a job whose worker died; the failure arrives as an update.
-            if await asyncio.to_thread(jobs.current, job_id) is None:
+            job = await asyncio.to_thread(jobs.current, job_id)
+            if job is None:
                 return
+            # A worker that comes or goes changes no job record, so it is sent here.
+            if job.get("worker_available", available) != available:
+                available = job["worker_available"]
+                await websocket.send_text(json.dumps(job))
 
 
 async def _until_disconnect(websocket: WebSocket) -> None:
@@ -68,7 +76,7 @@ async def progress_ws(websocket: WebSocket, task_id: str):
             return
         await websocket.send_text(json.dumps(job))
         if job["state"] not in jobs.FINAL_STATES:
-            forward = asyncio.create_task(_forward(websocket, pubsub, job_id))
+            forward = asyncio.create_task(_forward(websocket, pubsub, job_id, job.get("worker_available")))
             listen = asyncio.create_task(_until_disconnect(websocket))
             pending = {forward, listen}
             done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)

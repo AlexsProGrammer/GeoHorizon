@@ -85,3 +85,42 @@ export function areaLimitError(
   }
   return null
 }
+
+/** Rays per position of an area search; the same steps as on the server. */
+export function areaRays(fov: number): number {
+  if (fov >= 360) return 180
+  const step = fov <= 90 ? 0.5 : fov <= 180 ? 1 : 2
+  return Math.ceil(fov / step) + 1 // both edges
+}
+
+const LOADING_S = 5
+
+/** For an area search; ``null`` until the server has measured its speed. */
+export function expectedSeconds(
+  positions: number,
+  fov: number,
+  raysPerS: number | null | undefined,
+): number | null {
+  return raysPerS ? (positions * areaRays(fov)) / raysPerS + LOADING_S : null
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds >= 90) return `${Math.round(seconds / 60)} min`
+  const rounded = Math.max(5, Math.round(seconds / 5) * 5)
+  return rounded === 60 ? '1 min' : `${rounded} s`
+}
+
+// The progress of an area search while it scores positions (viewshed_tasks.py).
+export const SCORING_START = 20
+export const SCORING_END = 95
+
+/** From the speed since ``since``; ``null`` until a tenth of the positions is done. */
+export function remainingSeconds(
+  since: { progress: number; at: number }, // ``at`` in milliseconds
+  progress: number,
+  now: number,
+): number | null {
+  const done = (progress - SCORING_START) / (SCORING_END - SCORING_START)
+  if (done < 0.1 || progress <= since.progress) return null
+  return (((SCORING_END - progress) / (progress - since.progress)) * (now - since.at)) / 1000
+}

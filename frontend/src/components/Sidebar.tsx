@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Ban, Crosshair, Map as MapIcon, MapPin, Mountain, Play, X } from 'lucide-react'
 import { canCalculate, currentRun, useMapStore, type SearchMode } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
-import { areaLimitError } from '../services/request'
+import { areaLimitError, expectedSeconds, formatDuration } from '../services/request'
 import { PRESETS } from '../services/presets'
 import { RANGES } from '../services/share'
 import DataManager from './DataManager'
@@ -33,6 +33,9 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     )
   const limitError =
     searchMode === 'area' ? areaLimitError(searchPolygon, gridStepM, state.limits) : null
+  const expected = limitError
+    ? null
+    : expectedSeconds(estimatedPointCount, panoramicMode ? 360 : fov, state.limits.rays_per_s)
 
   function handleCalculate() {
     onClose() // on a phone the map should be visible
@@ -225,9 +228,6 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <section>
             <Slider label="Grid Step" value={gridStepM} unit="m" {...RANGES.gridStepM}
               onChange={(v) => set({ gridStepM: v })} />
-            <p className="mt-1 text-xs text-zinc-500">
-              ≈ {estimatedPointCount.toLocaleString()} positions
-            </p>
             {limitError && <p className="mt-1 text-xs font-semibold text-red-600">{limitError}</p>}
           </section>
 
@@ -296,6 +296,12 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
       {result && <Legend />}
 
+      {searchMode === 'area' && searchPolygon && (
+        <p className="-mb-3 text-center text-xs text-zinc-500">
+          ≈ {estimatedPointCount.toLocaleString()} positions
+          {expected !== null && `, about ${formatDuration(expected)}`}
+        </p>
+      )}
       <div className="flex gap-2">
         <button
           onClick={reset}

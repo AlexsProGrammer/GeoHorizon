@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -11,8 +11,7 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 What still stands between you and useful answers:
 
 1. **The input data.** Forest heights are a guess (30 m), and that guess decides most of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
-2. **One feature breaks:** large 360° searches are stopped before they finish (H4).
-3. **Every change starts from zero.** Turning the cone or changing the target altitude recalculates everything, and nothing is cached (H6, M1).
+2. **Every change starts from zero.** Turning the cone or changing the target altitude recalculates everything, and nothing is cached (H6, M1).
 
 ### How to read this
 
@@ -26,14 +25,9 @@ What still stands between you and useful answers:
 |---|---|---|
 | H1 | The assumed tree height decides most of the result | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
-| H4 | Large 360° searches are accepted, then stopped after 10 minutes | Backend |
-| H5 | Small dot spacing creates results of hundreds of MB | Backend |
 | H6 | Changing direction or target recalculates everything | Architecture |
 | M1 | Nothing is cached | Speed |
-| M2 | Small 360° searches use only one thread | Speed |
 | M3 | Scores near the edge of the data are too low | Calculation |
-| M4 | If the worker is down, a job waits forever | Backend |
-| M5 | Imports can block all calculations | Backend |
 | M9 | OSM coverage can be reported too large | Data |
 | M10 | Datasets cannot be deleted | Data |
 
@@ -71,40 +65,7 @@ This needs you, not a code change:
 - **`traunreut.pbf` covers about 94 km² of the 1,450 km² with elevation data (6%).** Outside it the app sees no trees or buildings. It warns about this, but the scores are too good. Your saved position 47.84367, 12.65061 is outside.
 - **There is no far terrain.** The check distance is 100 km, but your file is 44 × 43 km. In the tests the shortest checked direction was 8–12 km, so distant mountains are missed.
 
-**Fix:** import an OSM extract for the whole elevation file and a coarse far terrain model, as described in the [data guide](README.md#data-guide). Fix H4 first or together: far terrain makes the rays longer and 360° searches slower.
-
-### H4. Large 360° searches are accepted, then stopped after 10 minutes [Tested, total time calculated]
-
-**Where:** [viewshed_tasks.py:117](backend/app/worker/viewshed_tasks.py#L117), [viewshed.py](backend/app/api/viewshed.py) (`_check_area`)
-
-| View | Speed (4 threads, data to 100 km) | 50,000 positions |
-|---|---|---|
-| 40° | 575 positions/s | 1.5 min |
-| 360° | 52 positions/s | 16 min |
-
-The server accepts 50,000 positions for any view, but stops a job after 10 minutes. A 360° search above about 31,000 positions therefore fails, and all finished work is lost.
-
-**Fix:**
-
-- Use one ray every 2° for 360° searches instead of every 0.5°. This needs a quarter of the rays. The score changed by 0.002 on average and 0.010 at most.
-- Recalculate only the 10 best spots at 0.5°.
-- Limit positions × rays instead of positions alone, and show the expected time before the start.
-
-### H5. Small dot spacing creates results of hundreds of MB [Tested]
-
-**Where:** [schemas.py:37](backend/app/api/schemas.py#L37), [sightlines.py:96](backend/app/engine/sightlines.py#L96)
-
-The number of dots in point mode has no limit. All of these can be set with the sliders (360° view):
-
-| Radius / spacing | Dots | Result size |
-|---|---|---|
-| 10 km / 50 m | 91,000 | 14 MB |
-| 10 km / 10 m | 667,000 | 100 MB |
-| 50 km / 10 m | 3,500,000 | 531 MB |
-
-The last row assumes elevation data everywhere. On your data the same request gave 224 MB, and the worker peaked at 4.1 GB (including file cache). Two of these at once could exceed its 8 GB limit.
-
-**Fix:** limit the dots to about 50,000 by widening the spacing with distance. Better: send the visible ground as an image or as polygons instead of dots, which is also easier to read.
+**Fix:** import an OSM extract for the whole elevation file and a coarse far terrain model, as described in the [data guide](README.md#data-guide).
 
 ### H6. Changing direction or target recalculates everything [Tested]
 
@@ -152,14 +113,6 @@ Rules that make this safe:
 - The skyline key also needs tree, building and observer height and the check distance.
 - **Use a fixed grid.** Today the grid starts at the corner of each polygon ([area_search.py](backend/app/engine/area_search.py), `sample_grid_points`), so two overlapping searches never share a position. Align it to multiples of the grid step.
 
-### M2. Small 360° searches use only one thread [Tested]
-
-**Where:** [area_search.py:26](backend/app/engine/area_search.py#L26)
-
-Work is handed out in blocks of 128 positions. A 360° search with 128 positions runs on one thread at 14 positions/s. With blocks of 16 it reached 55 positions/s. Progress also moves only every few seconds.
-
-**Fix:** choose the block size by the number of rays, for example 16 for 360°.
-
 ---
 
 ## Medium: calculation and backend
@@ -177,22 +130,6 @@ A blocked direction always counts, but an open one becomes "unknown" when the da
 In a real 40° search, 50 of 1,390 positions had some unknown directions, and for 7 the score could be more than 10 points too low.
 
 **Fix:** return a range, for example "0–40% open", or show the position as grey when the unknown part could change its colour.
-
-### M4. If the worker is down, a job waits forever [Tested]
-
-**Where:** [jobs.py:125](backend/app/core/jobs.py#L125), [main.py:50](backend/app/main.py#L50)
-
-With the worker stopped, a job still said "Waiting for a free worker" after 75 seconds, and `/health` reported `ok`. Only running jobs are checked for a dead worker.
-
-**Fix:** include worker, database and Redis in the health check. Show "The calculation service is not running" or the position in the queue.
-
-### M5. Imports can block all calculations [Code]
-
-**Where:** [docker-compose.yml:86](docker/docker-compose.yml#L86), [docker-compose.prod.yml:117](docker/docker-compose.prod.yml#L117)
-
-Imports and calculations share two worker slots. Two large imports block everything, and a long area search plus an import blocks quick point checks.
-
-**Fix:** use separate queues for imports and calculations, or keep one slot free for point views.
 
 ### M9. OSM coverage can be reported too large [Code]
 
@@ -220,7 +157,7 @@ There is no way to remove an imported file, so an outdated OSM extract stays act
 - The whole sidebar is drawn again on every mouse move, because it follows the complete store ([Sidebar.tsx:15](frontend/src/components/Sidebar.tsx#L15)). It cost about 5 ms per move, so it is not noticeable yet. [Tested]
 - Beyond 2 km the ray steps grow (25 m at 10 km), so narrow obstacles far away can be skipped. [Code]
 - About 49 MB of files from old versions are left in `data/processed` (`area_*`, `point_*`, `viewshed_*`, `horizon_cache`) and can be deleted by hand.
-- The terrain tile cache is only cleaned when the API starts, the migration path is fixed to `/app/alembic`, and `/ingest/scan` fails if `data/import` is missing. [Code]
+- A point view still sends its visible ground as dots, at most 50,000. An image or polygons would be easier to read. [Code]
 
 ---
 
@@ -241,13 +178,12 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
 | Step | What | Issues |
 |---|---|---|
-| 1 | Protect against overload: limits, block size, 2° rays | H4, H5, M2 |
 | 2 | Import better data | H2, M9, M10 |
 | 3 | Write the coarse terrain and obstacle heights at import, keep the last model in memory | M1 |
 | 4 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
 | 5 | Support a measured surface model, then do the field check | H1 |
 | 6 | Rebuild the interface on top of this | uiUX.md |
-| 7 | The rest | M4, M5, low |
+| 7 | The rest | low |
 
 Do steps 3 and 4 before the interface work: the heatmap and the live cone depend on them.
 

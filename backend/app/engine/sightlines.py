@@ -8,6 +8,7 @@ from typing import Mapping
 import numpy as np
 from pyproj import Transformer
 
+from app.core import settings
 from app.engine.horizon import (
     BLOCKED,
     CLEAR,
@@ -75,8 +76,17 @@ def point_view(model: TerrainModel, lng: float, lat: float, params: Mapping) -> 
             azimuths, result.angle_deg, result.blocker_m, result.checked_m, scored["status"]
         )
     ]
-    samples = _dots(model, x, y, lng, lat, observer_height, azimuths, radius_m, spacing_m,
-                    params["fov"] >= 360.0)
+    full_circle = params["fov"] >= 360.0
+    rings, used_spacing_m = _rings(azimuths.size, radius_m, spacing_m, full_circle)
+    samples = _dots(model, x, y, lng, lat, observer_height, azimuths, radius_m, used_spacing_m,
+                    rings)
+    warnings = model.warnings + horizon_warnings(summary["checked_km"], params["horizon_km"])
+    if used_spacing_m != spacing_m:
+        warnings.append({
+            "code": "SPACING_WIDENED",
+            "message": f"Dots are {used_spacing_m:g} m apart to keep the result readable.",
+            "params": {"spacing_m": used_spacing_m},
+        })
     return {
         "type": "PointView",
         "observer": [lng, lat],
@@ -87,19 +97,33 @@ def point_view(model: TerrainModel, lng: float, lat: float, params: Mapping) -> 
         "samples": {"type": "FeatureCollection", "features": samples},
         "meta": {
             "count": len(samples),
-            "warnings": model.warnings
-            + horizon_warnings(summary["checked_km"], params["horizon_km"]),
+            "display_spacing_m": used_spacing_m,
+            "warnings": warnings,
         },
     }
 
 
+def _rings(rays: int, radius_m: float, spacing_m: float,
+           full_circle: bool) -> tuple[list[np.ndarray], float]:
+    """The rays with a dot, ring by ring, and the spacing used.
+
+    The spacing is doubled until there are at most ``MAX_DOTS`` dots.
+    """
+    while True:
+        rings, dots = [], 0
+        for k in range(int(radius_m // spacing_m)):
+            rings.append(ring_rays(rays, (k + 1) * spacing_m, spacing_m, full_circle))
+            dots += rings[-1].size
+            if dots > settings.MAX_DOTS:
+                break
+        else:
+            return rings, spacing_m
+        spacing_m *= 2
+
+
 def _dots(model, x, y, lng, lat, observer_height, azimuths, radius_m, spacing_m,
-          full_circle) -> list[dict]:
+          rings) -> list[dict]:
     states = profile_states(model, x, y, observer_height, azimuths, radius_m, spacing_m)
-    rings = [
-        ring_rays(azimuths.size, (k + 1) * spacing_m, spacing_m, full_circle)
-        for k in range(states.shape[1])
-    ]
     if not rings:
         return []
     ray = np.concatenate(rings)

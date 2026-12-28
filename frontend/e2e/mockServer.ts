@@ -58,6 +58,7 @@ const coverage = {
 
 const RESPONSES: Record<string, unknown> = {
   '/api/viewshed/datasets': {
+    limits: { max_area_points: 50_000, max_area_side_m: 40_000, rays_per_s: 20_000 },
     datasets: [
       {
         filename: DATASET, role: 'detail', crs: 'EPSG:25832', cell_size_m: 5,

@@ -1,10 +1,13 @@
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react'
 import { currentRun, useMapStore } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
+import { formatDuration, remainingSeconds } from '../services/request'
 
 export default function ProgressBar() {
-  const { jobState, progress, step, errorMessage, connectionLost, resultError } =
-    useMapStore(currentRun)
+  const {
+    jobState, progress, step, errorMessage, connectionLost, resultError, workerMissing,
+    scoringSince,
+  } = useMapStore(currentRun)
   const loadResult = useMapStore((s) => s.loadResult)
   const dismiss = useMapStore((s) => s.dismissJob)
 
@@ -19,7 +22,11 @@ export default function ProgressBar() {
       ? 'Calculation failed'
       : cancelled
         ? 'Cancelled'
-        : step || jobState
+        : workerMissing
+          ? 'The calculation service is not running'
+          : step || jobState
+  const remaining =
+    running && scoringSince ? remainingSeconds(scoringSince, progress, Date.now()) : null
 
   return (
     <div
@@ -67,6 +74,9 @@ export default function ProgressBar() {
       )}
       {running && connectionLost && (
         <p className="mt-2 text-xs text-amber-700">Connection lost. Reconnecting…</p>
+      )}
+      {remaining !== null && (
+        <p className="mt-1 text-xs text-zinc-500">About {formatDuration(remaining)} left</p>
       )}
       {running && (
         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-zinc-200">

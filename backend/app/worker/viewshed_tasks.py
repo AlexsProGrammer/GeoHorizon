@@ -6,6 +6,7 @@ file, not in the Celery result backend.
 
 from __future__ import annotations
 
+import time
 from typing import Callable
 
 from pyproj import Transformer
@@ -16,10 +17,16 @@ from app.core import jobs, settings
 from app.core.db import SessionLocal
 from app.core.results import delete_result, write_result
 from app.engine.access import filter_positions, load_access
-from app.engine.area_search import SearchCancelled, sample_grid_points, score_points
+from app.engine.area_search import (
+    SearchCancelled,
+    area_ray_step,
+    sample_grid_points,
+    score_points,
+)
 from app.engine.ranking import best_spots
+from app.engine.horizon import view_azimuths
 from app.engine.scoring import horizon_warnings
-from app.engine.sightlines import point_view
+from app.engine.sightlines import RAY_STEP_DEG, point_view
 from app.engine.terrain_model import TerrainModel, build_terrain_model
 from app.worker import celery_app
 from app.worker.job_runner import run_job
@@ -56,6 +63,28 @@ def _load_terrain(job_id: str, params: dict, area_4326) -> TerrainModel:
         )
 
 
+def _record_speed(positions: int, params: dict, seconds: float) -> None:
+    """Remember the speed, for the expected time of the next search."""
+    rays = view_azimuths(params["azimuth"], params["fov"], area_ray_step(params["fov"])).size
+    if positions and seconds > 0:
+        jobs.record_speed(positions * rays / seconds)
+
+
+def _refine(job_id: str, model: TerrainModel, points: list, params: dict,
+            features: list[dict], listed: list[int]) -> None:
+    """Calculate the listed spots of a wide view again with the fine ray step."""
+    if area_ray_step(params["fov"]) <= RAY_STEP_DEG:
+        return
+    fine = score_points(
+        model, [points[i] for i in listed], params,
+        threads=settings.VIEWSHED_THREADS,
+        ray_step=RAY_STEP_DEG,
+        is_cancelled=lambda: jobs.is_cancelled(job_id),
+    )
+    for index, feature in zip(listed, fine):
+        features[index]["properties"].update(feature["properties"])
+
+
 def _area_search(job_id: str, params: dict) -> dict:
     area = shape(params["search_area"])
     model = _load_terrain(job_id, params, area)
@@ -76,12 +105,14 @@ def _area_search(job_id: str, params: dict) -> dict:
         jobs.update(job_id, 20 + 75 * done // total, f"Scoring positions ({done:,} of {total:,})")
 
     jobs.update(job_id, 20, f"Scoring positions (0 of {len(points):,})")
+    started = time.monotonic()
     features = score_points(
         model, points, params,
         threads=settings.VIEWSHED_THREADS,
         on_progress=progress,
         is_cancelled=lambda: jobs.is_cancelled(job_id),
     )
+    _record_speed(len(points), params, time.monotonic() - started)
 
     for feature, distance in zip(features, path_distance.tolist()):
         # NaN: no way within the search distance, or none imported.
@@ -91,13 +122,16 @@ def _area_search(job_id: str, params: dict) -> dict:
     warnings = model.warnings + access.warnings
     if checked:
         warnings += horizon_warnings(min(checked), params["horizon_km"])
+    # Indices into ``features``, for the two goals of the app.
+    best = best_spots(features, points, params["grid_step_m"])
+    best_view = best_spots(features, points, params["grid_step_m"], by="view_distance_km")
+    _refine(job_id, model, points, params, features, sorted(set(best) | set(best_view)))
     jobs.update(job_id, 97, "Saving the result")
     return {
         "type": "FeatureCollection",
         "features": features,
-        # Indices into ``features``, for the two goals of the app.
-        "best": best_spots(features, points, params["grid_step_m"]),
-        "best_view": best_spots(features, points, params["grid_step_m"], by="view_distance_km"),
+        "best": best,
+        "best_view": best_view,
         "meta": {
             "settings": params, "count": len(features), "skipped": skipped, "warnings": warnings,
         },
@@ -114,7 +148,7 @@ def _point_view(job_id: str, params: dict) -> dict:
     return result
 
 
-@celery_app.task(name="viewshed.area_search", soft_time_limit=600, time_limit=660, ignore_result=True)
+@celery_app.task(name="viewshed.area_search", soft_time_limit=1800, time_limit=1860, ignore_result=True)
 def run_area_search(job_id: str, params: dict) -> None:
     _run(job_id, _area_search, params)
 

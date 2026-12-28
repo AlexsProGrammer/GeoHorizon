@@ -12,6 +12,8 @@ export interface DatasetInfo {
 export interface ServerLimits {
   max_area_points: number
   max_area_side_m: number
+  /** Of the area searches so far; ``null`` before the first one. */
+  rays_per_s?: number | null
 }
 
 interface ViewRequest {
@@ -43,6 +45,7 @@ export interface AreaSearchRequest extends ViewRequest {
 export interface Warning {
   code: string
   message: string
+  params?: Record<string, unknown>
 }
 
 /** Result fields of one position. */
@@ -98,7 +101,12 @@ export interface PointView {
   summary: ViewSummary
   horizon: HorizonEntry[]
   samples: FeatureCollection<Point, DotProperties> & { features: Feature<Point, DotProperties>[] }
-  meta: { settings: PointRequest; count: number; warnings: Warning[] }
+  meta: {
+    settings: PointRequest
+    count: number
+    display_spacing_m: number // widened when there would be too many dots
+    warnings: Warning[]
+  }
 }
 
 export type AnalysisResult = AreaResult | PointView
@@ -114,6 +122,8 @@ export interface JobRecord {
   error: string | null
   created_at: number
   updated_at: number
+  /** Queued jobs only. */
+  worker_available?: boolean | null
 }
 
 export interface Submitted {

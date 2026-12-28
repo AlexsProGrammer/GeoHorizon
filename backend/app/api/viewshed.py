@@ -8,6 +8,7 @@ from uuid import UUID
 
 import numpy as np
 import rasterio
+import redis
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 from geoalchemy2.shape import to_shape
@@ -147,6 +148,14 @@ def cancel(task_id: UUID):
     return _job(task_id)
 
 
+def _area_speed() -> float | None:
+    try:
+        return jobs.area_speed()
+    except redis.RedisError:
+        log.warning("Could not read the calculation speed", exc_info=True)
+        return None  # only an estimate, the datasets are needed more
+
+
 @router.get("/datasets")
 def datasets():
     """Elevation datasets, and the limits of an area search."""
@@ -155,6 +164,7 @@ def datasets():
             "limits": {
                 "max_area_points": settings.MAX_AREA_POINTS,
                 "max_area_side_m": settings.MAX_AREA_SIDE_M,
+                "rays_per_s": _area_speed(),
             },
             "datasets": [
                 {

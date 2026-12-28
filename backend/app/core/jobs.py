@@ -9,7 +9,15 @@ from enum import StrEnum
 
 import redis
 
-from app.core.settings import IMPORT_STALE_S, JOB_STALE_S, JOB_TTL_S, REDIS_URL
+from app.core.settings import (
+    CALCULATION_QUEUE,
+    IMPORT_QUEUE,
+    IMPORT_STALE_S,
+    JOB_STALE_S,
+    JOB_TTL_S,
+    REDIS_URL,
+    WORKER_TTL_S,
+)
 
 
 class JobState(StrEnum):
@@ -116,12 +124,43 @@ def is_cancelled(job_id: str) -> bool:
     return job is not None and job["state"] == JobState.CANCELLED
 
 
+def beat_worker(queues: list[str]) -> None:
+    """Show that a worker is serving ``queues``."""
+    for queue in queues:
+        client.set(f"worker:{queue}", 1, ex=WORKER_TTL_S)
+
+
+def forget_worker(queues: list[str]) -> None:
+    for queue in queues:
+        client.delete(f"worker:{queue}")
+
+
+def worker_available(queue: str) -> bool:
+    return bool(client.exists(f"worker:{queue}"))
+
+
+def record_speed(rays_per_s: float) -> None:
+    """Average with the speed so far, so one unusual search counts only half."""
+    old = area_speed()
+    client.set("speed:area", rays_per_s if old is None else (old + rays_per_s) / 2)
+
+
+def area_speed() -> float | None:
+    """Rays per second of the area searches so far."""
+    raw = client.get("speed:area")
+    return float(raw) if raw else None
+
+
 def current(job_id: str) -> dict | None:
     """``get``, but a running job that stopped reporting is failed first.
 
-    A killed worker cannot report its own failure.
+    A killed worker cannot report its own failure. A queued job also says
+    whether there is a worker to start it.
     """
     job = get(job_id)
+    if job is not None and job["state"] == JobState.QUEUED:
+        queue = IMPORT_QUEUE if job["kind"] == "import" else CALCULATION_QUEUE
+        return {**job, "worker_available": worker_available(queue)}
     if job is None or job["state"] != JobState.RUNNING:
         return job
     cutoff = time.time() - (IMPORT_STALE_S if job["kind"] == "import" else JOB_STALE_S)

@@ -1,9 +1,11 @@
 from celery import Celery
-from celery.signals import worker_process_init, worker_ready
+from celery.signals import worker_process_init, worker_ready, worker_shutting_down
 import logging
 import os
 import threading
 import time
+
+from app.core import jobs, settings
 
 broker_url = os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0")
 result_backend = os.getenv("CELERY_RESULT_BACKEND", "redis://redis:6379/0")
@@ -24,29 +26,66 @@ celery_app.conf.update(
     task_track_started=True,
     result_expires=3600,
     worker_prefetch_multiplier=1,
+    # An import can take long and must not block the calculations.
+    task_routes={"ingestion.*": {"queue": settings.IMPORT_QUEUE}},
 )
 
 
 @worker_process_init.connect
 def _compile_kernels(**_):
+    # The queues chosen with -Q; the import worker traces no rays.
+    if set(celery_app.amqp.queues.consume_from) == {settings.IMPORT_QUEUE}:
+        return
     # The first Numba call takes seconds; do it before the first request.
     from app.engine.horizon import warm_up
 
     warm_up()
 
 
-def _clean_up_forever() -> None:
+def clean_up() -> None:
+    """Delete old result files and terrain tiles."""
     from app.core.results import delete_old_results
-    from app.core.settings import CLEANUP_INTERVAL_S
+    from app.engine.terrain_tiles import prune_cache
 
+    delete_old_results()
+    prune_cache(settings.TERRAIN_CACHE_DIR)
+
+
+def _clean_up_forever() -> None:
     while True:
         try:
-            delete_old_results()
+            clean_up()
         except Exception:
-            logging.getLogger(__name__).warning("Cleaning up results failed", exc_info=True)
-        time.sleep(CLEANUP_INTERVAL_S)
+            logging.getLogger(__name__).warning("Cleaning up failed", exc_info=True)
+        time.sleep(settings.CLEANUP_INTERVAL_S)
+
+
+_stopping = threading.Event()
+_served: list[str] = []  # the queues of this worker
+
+
+def _beat_forever() -> None:
+    while not _stopping.is_set():
+        try:
+            jobs.beat_worker(_served)
+        except Exception:
+            logging.getLogger(__name__).warning("Worker heartbeat failed", exc_info=True)
+        _stopping.wait(settings.WORKER_BEAT_S)
 
 
 @worker_ready.connect
-def _start_cleanup(**_):
-    threading.Thread(target=_clean_up_forever, daemon=True).start()
+def _start_background_threads(**_):
+    _served[:] = celery_app.amqp.queues.consume_from
+    threading.Thread(target=_beat_forever, daemon=True).start()
+    if settings.CALCULATION_QUEUE in _served:
+        threading.Thread(target=_clean_up_forever, daemon=True).start()
+
+
+@worker_shutting_down.connect
+def _report_shutdown(**_):
+    # So that a stopped worker is noticed at once, not only when the heartbeat expires.
+    _stopping.set()
+    try:
+        jobs.forget_worker(_served)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not remove the heartbeat", exc_info=True)

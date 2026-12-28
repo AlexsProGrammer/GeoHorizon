@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.4.3 · [Changelog](./CHANGELOG.md)
+Version 0.5.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -13,13 +13,21 @@ services and has no telemetry.
 
 ## What you can do
 
-- **Point:** stand on one position and see what blocks which direction: a chart of the skyline and
+- **One place:** stand on one position and see what blocks which direction: a chart of the skyline and
   coloured dots on the map.
-- **Area:** draw a polygon and get a score for a grid of positions in it, with up to 10 best spots.
-- Set direction, width of view (up to 360°), target altitude and check distance, or use a preset.
+- **Find places:** draw a polygon and get a score for a grid of positions in it, with up to 10 best spots.
+- Set direction, width of view (up to 360°) and the height that must be free above the horizon, or
+  use a preset. Check distance, tree heights and more are under “Advanced”.
+- Find your way with town, road and peak names, hill shading and a scale bar, or enter coordinates
+  or a map link.
 - Rate positions by open sky or by how far you can see the landscape.
 - Skip buildings, water and dense forest, and limit the distance to a path.
 - Export spots as GPX or GeoJSON, copy a link, keep favourites.
+- On a phone the settings and results are in a panel at the bottom; a long press sets the position.
+
+Everything stays on your computer, with one exception: on a computer without touch, “Open in
+OpenStreetMap” sends that position to openstreetmap.org when you click it. On touch devices “Open in
+maps” passes it to a map app on the device.
 
 ## How it works
 
@@ -30,7 +38,7 @@ buildings from OpenStreetMap, and keeps the highest angle it meets.
 |---|---|
 | Azimuth | Degrees clockwise from true north |
 | Horizon angle | Highest angle, seen from your eye, at which something blocks a direction |
-| Target altitude | The angle above the horizontal you want to see (default 2°) |
+| Target altitude (“Free above”) | The angle above the horizontal you want to see (default 2°) |
 | Checked distance | How far elevation data was available in that direction |
 | Eye height | Bare ground at your position plus your height, never on top of a tree or roof |
 
@@ -188,10 +196,10 @@ This download needs the internet. For another schema, adapt `frontend/public/sty
 
 **Everything is red**
 - Positions in forests and towns are red. That is correct.
-- Check direction and target altitude. At 0° almost nothing passes in hilly land.
+- Check direction and “Free above”. At 0° almost nothing passes in hilly land.
 - The default tree height (30 m) may be too high for your area.
 - Data imported before version 0.2.0 can contain zeros where cells are missing. Import it again.
-- Open the point mode on one red spot: the chart shows what blocks, and at which distance. The data
+- Open one red spot in “One place”: the chart shows what blocks, and at which distance. The data
   manager can show the forests and buildings on the map.
 
 **Everything is grey**

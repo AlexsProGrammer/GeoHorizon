@@ -21,16 +21,16 @@ test('an area search goes on while you look at a point', async ({ page }) => {
     progress.send(JSON.stringify({ id: 'area', state, progress: percent, step: 'Working', error: null }))
 
   await page.goto(`/#m=area&a=47.95,12.55;47.95,12.60;47.98,12.60&d=${DATASET}`)
-  await page.getByRole('button', { name: 'Search Area' }).click()
+  await page.getByRole('button', { name: 'Calculate' }).click()
   await expect.poll(() => progress).toBeTruthy()
   send('RUNNING', 40)
 
-  await page.getByRole('button', { name: 'Point', exact: true }).click()
+  await page.getByRole('button', { name: 'One place' }).click()
   await expect(page.getByRole('img', { name: 'Calculating, 40%' })).toBeVisible()
   send('SUCCESS', 100)
   await expect(page.getByRole('img', { name: /^Calculating/ })).toBeHidden()
 
-  await page.getByRole('button', { name: /^Area/ }).click()
+  await page.getByRole('button', { name: /^Find places/ }).click()
   await expect(page.getByRole('button', { name: 'Spot 1', exact: true })).toBeVisible()
   expect(cancelled).toBe(false)
   expect(errors).toEqual([])
@@ -48,7 +48,7 @@ test('a waiting search says what it waits for', async ({ page }) => {
 
   await page.goto(`/#m=area&a=47.95,12.55;47.95,12.60;47.98,12.60&d=${DATASET}`)
   await expect(page.getByText(/≈ [\d,.]+ positions, about/)).toBeVisible()
-  await page.getByRole('button', { name: 'Search Area' }).click()
+  await page.getByRole('button', { name: 'Calculate' }).click()
   await expect.poll(() => progress).toBeTruthy()
 
   const waiting = { state: 'QUEUED', step: 'Waiting for a free worker' }

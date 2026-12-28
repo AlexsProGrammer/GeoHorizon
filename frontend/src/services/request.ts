@@ -81,7 +81,7 @@ export function areaLimitError(
   const points = estimateGridPointCount(polygon, gridStepM)
   if (points > limits.max_area_points) {
     const fitting = Math.ceil(gridStepM * Math.sqrt(points / limits.max_area_points))
-    return `Too many positions (limit ${limits.max_area_points.toLocaleString()}). Use a grid step of at least ${fitting} m.`
+    return `Too many positions (limit ${limits.max_area_points.toLocaleString()}). Set the distance between positions to at least ${fitting} m.`
   }
   return null
 }

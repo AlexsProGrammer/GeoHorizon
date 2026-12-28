@@ -39,7 +39,7 @@ export function pointDotLines(p: DotProperties): string[] {
 
 const ARC_LABELS = {
   open: 'Open',
-  tight: 'Tight: just below the target altitude',
+  tight: 'Tight: just below “Free above”',
   blocked: 'Blocked',
   unknown: 'Unknown: elevation data ends early',
 }

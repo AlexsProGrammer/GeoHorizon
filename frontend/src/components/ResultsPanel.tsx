@@ -1,10 +1,12 @@
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
 import { useMapStore } from '../store/useMapStore'
-import type { AreaResult } from '../services/api'
+import type { AreaResult, ViewSummary } from '../services/api'
 import { download, areaSpots, toGeoJson, toGpx } from '../services/export'
-import { QUALITY, qualityOfScore } from '../services/quality'
-import { geoUri } from '../services/share'
+import { QUALITY, qualityOfScore, type Goal } from '../services/quality'
+import { useIsPhone } from '../hooks/useMediaQuery'
 import { goalScore, rankSpots, reachesGreen } from '../services/spots'
+import MapLink from './MapLink'
+import { Group, selectClass } from './sidebar/controls'
 
 const SKIP_LABELS: Record<string, string> = {
   buildings: 'on buildings',
@@ -16,6 +18,67 @@ const SKIP_LABELS: Record<string, string> = {
 export const buttonClass =
   'rounded border border-zinc-300 bg-white px-2 py-1 text-xs font-semibold text-zinc-700 hover:bg-zinc-100'
 
+const valueText = (p: ViewSummary, score: number | null, goal: Goal) =>
+  goal === 'far'
+    ? `${p.view_distance_km.toFixed(1)} km`
+    : score === null
+      ? '–'
+      : `${Math.round(score * 100)}%`
+
+/** The columns of the table, and the lines of a card. */
+const details = (p: ViewSummary): [string, string][] => [
+  ['Height', p.ground_m === null ? '–' : `${Math.round(p.ground_m)} m`],
+  [
+    'Worst direction',
+    p.worst_azimuth === null
+      ? '–'
+      : `${Math.round(p.worst_azimuth) % 360}°, ${p.worst_horizon_deg?.toFixed(1)}° high`,
+  ],
+  ['Checked', `${p.checked_km.toFixed(1)} km`],
+  ['Path', typeof p.path_distance_m === 'number' ? `${p.path_distance_m} m` : '–'],
+]
+
+function Score({ score, text }: { score: number | null; text: string }) {
+  return (
+    <span>
+      <span className="mr-1 inline-block h-2 w-2 rounded-full"
+        style={{ backgroundColor: QUALITY[qualityOfScore(score)].color }} />
+      {text}
+    </span>
+  )
+}
+
+function Filters() {
+  const minScore = useMapStore((s) => s.minScore)
+  const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)
+  const set = useMapStore((s) => s.set)
+
+  return (
+    <Group title="Filter results">
+      <label className="flex max-w-xs items-center justify-between gap-2">
+        Minimum open share
+        <select value={minScore ?? ''} className={selectClass}
+          onChange={(e) => set({ minScore: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">Off</option>
+          {[0.3, 0.5, 0.7, 0.9, 1].map((share) => (
+            <option key={share} value={share}>{share * 100}%</option>
+          ))}
+        </select>
+      </label>
+      <label className="flex max-w-xs items-center justify-between gap-2">
+        No obstacle wider than
+        <select value={maxBlockedDeg ?? ''} className={selectClass}
+          onChange={(e) => set({ maxBlockedDeg: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">Off</option>
+          {[0, 2, 5, 10, 20, 45].map((deg) => (
+            <option key={deg} value={deg}>{deg}°</option>
+          ))}
+        </select>
+      </label>
+    </Group>
+  )
+}
+
 /** The ranked list of an area result. */
 export default function ResultsPanel({ result }: { result: AreaResult }) {
   const goal = useMapStore((s) => s.goal)
@@ -24,6 +87,7 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
   const highlight = useMapStore((s) => s.highlight)
   const { setHighlight, focusOn, checkSpot } = useMapStore.getState()
   const radiusKm = result.meta.settings.radius_km
+  const phone = useIsPhone()
 
   const ranked = useMemo(
     () => rankSpots(result, goal, { minScore, maxBlockedDeg }),
@@ -42,7 +106,7 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
           Best spots {goal === 'far' ? 'for a far view' : 'for open sky'}
         </h2>
         {spots.length > 0 && (
-          <span className="ml-auto flex gap-1">
+          <span className="ml-auto mr-8 flex gap-1 max-md:mr-0">
             <button
               className={buttonClass}
               onClick={() =>
@@ -63,105 +127,112 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
         )}
       </div>
 
+      <Filters />
+
       {!spots.length ? (
         <p className="text-xs text-zinc-600">
-          No spot qualifies. Try a larger area, fewer filters or a higher target altitude.
+          No spot qualifies. Try a larger area, fewer filters or a higher “Free above”.
         </p>
       ) : (
         !reachesGreen(scores) && (
           <p className="text-xs font-semibold text-amber-700">
-            No spot reaches {QUALITY.green.min * 100}%. Try a larger area or a higher target altitude.
+            No spot reaches {QUALITY.green.min * 100}%. Try a larger area or a higher “Free above”.
           </p>
         )
       )}
 
-      {spots.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="text-zinc-500">
-              <tr>
-                <th className="py-1 pr-2 font-medium">#</th>
-                <th className="pr-2 font-medium">{goal === 'far' ? 'View' : 'Open'}</th>
-                <th className="pr-2 font-medium">Height</th>
-                <th className="pr-2 font-medium">Worst direction</th>
-                <th className="pr-2 font-medium">Checked</th>
-                <th className="pr-2 font-medium">Path</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {spots.map((spot, rank) => {
-                const index = ranked[rank]
-                const p = spot.properties
-                const score = scores[rank]
-                return (
-                  <tr
-                    key={index}
-                    onMouseEnter={() => setHighlight(index)}
-                    onMouseLeave={() => setHighlight(null)}
-                    onClick={() => focusOn([spot.lng, spot.lat])}
-                    className={`cursor-pointer border-t border-zinc-100 ${
-                      highlight === index ? 'bg-emerald-50' : ''
-                    }`}
-                  >
-                    <td className="py-1 pr-2">
-                      <button
-                        aria-label={`Show spot ${rank + 1} on the map`}
-                        onFocus={() => setHighlight(index)}
-                        onBlur={() => setHighlight(null)}
-                        className="font-semibold underline"
-                      >
-                        {rank + 1}
-                      </button>
-                    </td>
-                    <td className="whitespace-nowrap pr-2">
-                      <span
-                        className="mr-1 inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: QUALITY[qualityOfScore(score)].color }}
-                      />
-                      {goal === 'far'
-                        ? `${p.view_distance_km.toFixed(1)} km`
-                        : score === null
-                          ? '–'
-                          : `${Math.round(score * 100)}%`}
-                    </td>
-                    <td className="whitespace-nowrap pr-2">
-                      {p.ground_m === null ? '–' : `${Math.round(p.ground_m)} m`}
-                    </td>
-                    <td className="whitespace-nowrap pr-2">
-                      {p.worst_azimuth === null
-                        ? '–'
-                        : `${Math.round(p.worst_azimuth) % 360}°, ${p.worst_horizon_deg?.toFixed(1)}° high`}
-                    </td>
-                    <td className="whitespace-nowrap pr-2">{p.checked_km.toFixed(1)} km</td>
-                    <td className="whitespace-nowrap pr-2">
-                      {typeof p.path_distance_m === 'number' ? `${p.path_distance_m} m` : '–'}
-                    </td>
-                    <td className="whitespace-nowrap text-right">
-                      <button
-                        className={buttonClass}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void checkSpot(spot.lng, spot.lat)
-                        }}
-                      >
-                        Check this spot
-                      </button>
-                      <a
-                        href={geoUri([spot.lng, spot.lat])}
-                        onClick={(e) => e.stopPropagation()}
-                        className={`${buttonClass} ml-1`}
-                      >
-                        Open in maps
-                      </a>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {spots.length > 0 &&
+        (phone ? (
+          <ol className="flex flex-col gap-2">
+            {spots.map((spot, rank) => (
+              <li key={ranked[rank]} className="rounded-lg border border-zinc-200 p-2 text-xs">
+                <button onClick={() => focusOn([spot.lng, spot.lat])}
+                  className="flex w-full items-center gap-2 text-left font-semibold">
+                  <span>{rank + 1}.</span>
+                  <Score score={scores[rank]} text={valueText(spot.properties, scores[rank], goal)} />
+                  <span className="ml-auto text-emerald-700 underline">Show on map</span>
+                </button>
+                <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-3 text-zinc-600">
+                  {details(spot.properties).map(([label, value]) => (
+                    <Fragment key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+                <div className="flex flex-wrap gap-2">
+                  <button className={buttonClass}
+                    onClick={() => void checkSpot(spot.lng, spot.lat)}>
+                    Check this spot
+                  </button>
+                  <MapLink position={[spot.lng, spot.lat]} className="flex items-center" />
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-zinc-500">
+                <tr>
+                  <th className="py-1 pr-2 font-medium">#</th>
+                  <th className="pr-2 font-medium">{goal === 'far' ? 'View' : 'Open'}</th>
+                  {details(spots[0].properties).map(([label]) => (
+                    <th key={label} className="pr-2 font-medium">{label}</th>
+                  ))}
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {spots.map((spot, rank) => {
+                  const index = ranked[rank]
+                  return (
+                    <tr
+                      key={index}
+                      onMouseEnter={() => setHighlight(index)}
+                      onMouseLeave={() => setHighlight(null)}
+                      onClick={() => focusOn([spot.lng, spot.lat])}
+                      className={`cursor-pointer border-t border-zinc-100 ${
+                        highlight === index ? 'bg-emerald-50' : ''
+                      }`}
+                    >
+                      <td className="py-1 pr-2">
+                        <button
+                          aria-label={`Show spot ${rank + 1} on the map`}
+                          onFocus={() => setHighlight(index)}
+                          onBlur={() => setHighlight(null)}
+                          className="font-semibold underline"
+                        >
+                          {rank + 1}
+                        </button>
+                      </td>
+                      <td className="whitespace-nowrap pr-2">
+                        <Score score={scores[rank]}
+                          text={valueText(spot.properties, scores[rank], goal)} />
+                      </td>
+                      {details(spot.properties).map(([label, value]) => (
+                        <td key={label} className="whitespace-nowrap pr-2">{value}</td>
+                      ))}
+                      <td className="whitespace-nowrap text-right">
+                        <button
+                          className={buttonClass}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void checkSpot(spot.lng, spot.lat)
+                          }}
+                        >
+                          Check this spot
+                        </button>
+                        <MapLink position={[spot.lng, spot.lat]} className="ml-1"
+                          onClick={(e) => e.stopPropagation()} />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
 
       <p className="text-xs text-zinc-500">
         {skipped.length > 0 && `Skipped: ${skipped.join(', ')}. `}

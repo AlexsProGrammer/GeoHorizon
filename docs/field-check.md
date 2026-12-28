@@ -8,7 +8,7 @@ visited in person.
 ## How to record a place
 
 Choose 5–10 places you know: an open hill, a forest edge, a valley, a village street, inside a
-forest. For each, run the point mode, then note what you see on site, ideally with a photo and the
+forest. For each, calculate it in “One place”, then note what you see on site, ideally with a photo and the
 compass direction. Compass readings are usually magnetic; the app uses true north (in Bavaria the
 difference is a few degrees).
 

@@ -275,3 +275,40 @@ describe('positions and areas', () => {
     expect(canCalculate(store())).toBe(false)
   })
 })
+
+describe('reset', () => {
+  beforeEach(() => {
+    useMapStore.setState(initial, true)
+    vi.resetAllMocks()
+    vi.mocked(api.startPointView).mockResolvedValue({ task_id: 'job', warnings: [] })
+    vi.mocked(api.fetchResult).mockResolvedValue(RESULT)
+    vi.mocked(api.cancelJob).mockResolvedValue(record('CANCELLED'))
+  })
+
+  it('can be undone', async () => {
+    await submit()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
+    store().reset()
+    expect(store().observer).toBeNull()
+    expect(run().result).toBeNull()
+    store().undoReset()
+    expect(store().observer).toEqual([12.65, 47.85])
+    expect(run().result).toBe(RESULT)
+    expect(store().undo).toBeNull()
+  })
+
+  it('shows a job that it stopped as cancelled after an undo', async () => {
+    await submit()
+    store().reset()
+    store().undoReset()
+    expect(run().jobState).toBe('CANCELLED')
+  })
+
+  it('forgets the copy when a new position is placed', async () => {
+    await submit()
+    store().reset()
+    store().placeObserver(12.7, 47.9)
+    expect(store().undo).toBeNull()
+  })
+})

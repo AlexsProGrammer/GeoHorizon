@@ -1,15 +1,26 @@
+import { useEffect } from 'react'
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react'
 import { currentRun, useMapStore } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
 import { formatDuration, remainingSeconds } from '../services/request'
 
+const COMPLETE_MS = 3000
+
 export default function ProgressBar() {
   const {
     jobState, progress, step, errorMessage, connectionLost, resultError, workerMissing,
-    scoringSince,
+    scoringSince, pendingKey,
   } = useMapStore(currentRun)
   const loadResult = useMapStore((s) => s.loadResult)
   const dismiss = useMapStore((s) => s.dismissJob)
+
+  // Once the result has arrived; failures stay.
+  const complete = jobState === 'SUCCESS' && pendingKey === null && resultError === null
+  useEffect(() => {
+    if (!complete) return
+    const timer = setTimeout(dismiss, COMPLETE_MS)
+    return () => clearTimeout(timer)
+  }, [complete, dismiss])
 
   if (!jobState) return null
 

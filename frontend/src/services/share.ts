@@ -93,8 +93,17 @@ export function decodeView(hash: string): Partial<SharedView> | null {
   ) as Partial<SharedView>
 }
 
-export const geoUri = ([lng, lat]: [number, number]) =>
-  `geo:${lat.toFixed(5)},${lng.toFixed(5)}`
+/** ``geo:`` links usually only work on touch devices; elsewhere a map website. */
+export function mapLink([lng, lat]: [number, number], touch: boolean) {
+  const [y, x] = [lat.toFixed(5), lng.toFixed(5)]
+  return touch
+    ? { href: `geo:${y},${x}`, label: 'Open in maps', external: false }
+    : {
+        href: `https://www.openstreetmap.org/?mlat=${y}&mlon=${x}#map=16/${y}/${x}`,
+        label: 'Open in OpenStreetMap',
+        external: true,
+      }
+}
 
 // ---- Favourites ------------------------------------------------------------
 

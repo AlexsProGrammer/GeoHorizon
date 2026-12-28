@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -152,9 +152,6 @@ There is no way to remove an imported file, so an outdated OSM extract stays act
 ## Low
 
 - Lanes up to about 6 m wide between buildings count as blocked, because the terrain cells are 5 m. From 8 m width the view was open in 87% of tests, from 10 m in all. [Tested]
-- "Open in maps" uses `geo:` links, which usually do nothing on a desktop computer. [Code]
-- The chart labels 0° and −1° overlap. [Tested]
-- The whole sidebar is drawn again on every mouse move, because it follows the complete store ([Sidebar.tsx:15](frontend/src/components/Sidebar.tsx#L15)). It cost about 5 ms per move, so it is not noticeable yet. [Tested]
 - Beyond 2 km the ray steps grow (25 m at 10 km), so narrow obstacles far away can be skipped. [Code]
 - About 49 MB of files from old versions are left in `data/processed` (`area_*`, `point_*`, `viewshed_*`, `horizon_cache`) and can be deleted by hand.
 - A point view still sends its visible ground as dots, at most 50,000. An image or polygons would be easier to read. [Code]

@@ -86,11 +86,19 @@ def summarize(azimuths, result, target_altitude_deg: float, horizon_m: float,
     return summary
 
 
-def horizon_warnings(min_checked_km: float, horizon_km: float) -> list[dict]:
-    """Warn when elevation data ended before the requested horizon distance."""
+def horizon_warnings(min_checked_km: float, horizon_km: float,
+                     azimuth: float | None = None) -> list[dict]:
+    """Warn when elevation data ended before the requested horizon distance.
+
+    ``azimuth`` is the direction that was checked the shortest, if there is one.
+    """
     if min_checked_km >= horizon_km:
         return []
+    params = {"min_checked_km": min_checked_km}
+    if azimuth is not None:
+        params["azimuth"] = azimuth
     return [{
         "code": "HORIZON_DATA_LIMITED",
         "message": "Elevation data ends before the horizon distance in some directions.",
+        "params": params,
     }]

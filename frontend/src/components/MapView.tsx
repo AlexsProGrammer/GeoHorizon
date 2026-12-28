@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { useDataStore } from '../store/useDataStore'
-import { currentRun, isFaded, useMapStore } from '../store/useMapStore'
-import { destinationPoint, pointInCoverage } from '../services/geometry'
+import { activeWarnings, currentRun, isFaded, useMapStore } from '../store/useMapStore'
+import { destinationPoint, pointInCoverage, uncoveredArea } from '../services/geometry'
+import { OBSTACLE_WARNINGS } from '../services/warnings'
 import Compass from './Compass'
 import HoverTooltip from './HoverTooltip'
 import {
@@ -10,10 +11,12 @@ import {
   setCone,
   setCoverage,
   setDataLayers,
+  setHillshade,
   setRay,
   setResult,
   setResultStyle,
   setTerrain,
+  setUncovered,
 } from './map/layers'
 import { useAreaDrawing } from './map/useAreaDrawing'
 import { useHover } from './map/useHover'
@@ -93,6 +96,22 @@ export default function MapView() {
     if (map) setDataLayers(map, imported, { showElevation, showObstacleCoverage, showObstacles })
   }, [map, imported, showElevation, showObstacleCoverage, showObstacles])
 
+  const incomplete = useMapStore((s) =>
+    activeWarnings(s).some((w) => OBSTACLE_WARNINGS.includes(w.code)),
+  )
+  const calculatedArea = result?.type === 'FeatureCollection' ? result.meta.settings.search_area : null
+  const hatched = searchMode === 'area' ? (calculatedArea ?? searchPolygon?.geometry ?? null) : null
+  useEffect(() => {
+    if (!map) return
+    const covered = imported.filter((d) => d.kind === 'obstacles').map((d) => d.coverage)
+    setUncovered(map, incomplete && hatched ? uncoveredArea(hatched, covered) : null)
+  }, [map, incomplete, hatched, imported])
+
+  const hillShading = useMapStore((s) => s.hillShading)
+  useEffect(() => {
+    if (map) setHillshade(map, dataset, hillShading)
+  }, [map, dataset, hillShading])
+
   const coverage = datasets.find((d) => d.filename === dataset)
   useEffect(() => {
     if (map) setCoverage(map, coverage?.coverage ?? null)
@@ -132,10 +151,10 @@ export default function MapView() {
       <Compass map={map} />
       <HoverTooltip />
       {searchMode === 'area' && (
-        <div className="absolute bottom-6 left-1/2 z-10 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-2 shadow-lg">
+        <div className="absolute bottom-6 left-1/2 z-10 max-md:bottom-14 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-2 shadow-lg">
           <span className="text-xs text-zinc-600">
             {searchPolygon
-              ? 'Area set: adjust or click Search Area'
+              ? 'Area set: adjust or click Calculate'
               : draftVertices.length < 3
                 ? 'Click the map to add corners'
                 : 'Add more corners or finish the area'}

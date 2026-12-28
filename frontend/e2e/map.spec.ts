@@ -50,7 +50,7 @@ test('a click sets the observer', async ({ page }) => {
 test('an area link shows the polygon', async ({ page }) => {
   const corners = '47.95,12.55;47.95,12.60;47.98,12.60;47.98,12.55'
   await page.goto(`/#m=area&a=${corners}&d=${DATASET}`)
-  await expect(page.getByText('Area set: adjust or click Search Area')).toBeVisible()
+  await expect(page.getByText('Area set: adjust or click Calculate')).toBeVisible()
   // Inside the area, away from the direction cone: the green fill over the background.
   await expect(async () => {
     const [red, green] = await colourAt(page, 60, 60)

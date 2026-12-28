@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.5.0] - Unreleased
+Layout, map basics and messages (audit 2 plan 03).
+
+**Upgrading:**
+- Rebuild the images:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. No data or settings
+  change. Old links and favourites keep working.
+
+### Added
+- Town, road and peak names on the map, hill shading (can be switched off), a scale bar and zoom
+  buttons.
+- A search box for coordinates: decimal degrees, degrees with minutes and seconds, and `geo:` or
+  `#map=` links.
+- A panel at the bottom on phones, with three heights. A long press sets a new position.
+- A dot shows that an advanced value differs from the default, with “Reset to default”.
+- “Undo” for 10 seconds after “Reset”.
+- The part of a search area without forest and building data is hatched.
+
+### Changed
+- The Calculate button is always visible, and less used settings are under “Advanced”.
+- Renamed: Point / Area are now One place / Find places, Azimuth is Direction, Field of View is Width
+  of view, Target altitude is Free above, Grid Step is Distance between positions, Landscape radius is
+  How far to show the ground, and Check distance is How far to look for mountains. The API is
+  unchanged.
+- 360° is a button next to the compass directions, “Filter results” is with the results, and
+  “Reset” is at the top.
+- Warnings are behind a “Data notes” button and say what they mean, for example how far and in which
+  direction the check ended. The API adds `params` to `HORIZON_DATA_LIMITED`.
+- “Complete” disappears after 3 seconds.
+- Without touch, “Open in maps” is now “Open in OpenStreetMap”, which opens openstreetmap.org.
+- The handle that turns the view is an arrow at the end of a line.
+
+### Fixed
+- The lowest label of the horizon chart overlapped the 0° label.
+- The whole sidebar was drawn again on every mouse move.
+
 ## [0.4.3] - Unreleased
 Job limits and reliability (audit 2 plan 02).
 

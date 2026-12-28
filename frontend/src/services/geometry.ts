@@ -250,3 +250,44 @@ export function distanceM(a: number[], b: number[]): number {
     Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(((b[0] - a[0]) * rad) / 2) ** 2
   return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h))
 }
+
+const UNCOVERED_CELLS = 100
+
+/**
+ * The part of ``area`` outside every coverage, as horizontal strips of a grid
+ * over the area: exact enough to draw it, without a geometry library.
+ */
+export function uncoveredArea(
+  area: Polygon,
+  covered: (Polygon | MultiPolygon)[],
+): MultiPolygon | null {
+  const ring = area.coordinates[0]
+  if (!ring?.length) return null
+  const xs = ring.map((v) => v[0])
+  const ys = ring.map((v) => v[1])
+  const west = Math.min(...xs)
+  const south = Math.min(...ys)
+  const width = (Math.max(...xs) - west) / UNCOVERED_CELLS
+  const height = (Math.max(...ys) - south) / UNCOVERED_CELLS
+
+  const strips: MultiPolygon['coordinates'] = []
+  for (let row = 0; row < UNCOVERED_CELLS; row++) {
+    const lat = south + (row + 0.5) * height
+    let start: number | null = null
+    for (let column = 0; column <= UNCOVERED_CELLS; column++) {
+      const lng = west + (column + 0.5) * width
+      const bare =
+        column < UNCOVERED_CELLS &&
+        pointInCoverage(lng, lat, area) &&
+        !covered.some((c) => pointInCoverage(lng, lat, c))
+      if (bare) start ??= column
+      else if (start !== null) {
+        const [x1, x2] = [west + start * width, west + column * width]
+        const [y1, y2] = [south + row * height, south + (row + 1) * height]
+        strips.push([[[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]]])
+        start = null
+      }
+    }
+  }
+  return strips.length ? { type: 'MultiPolygon', coordinates: strips } : null
+}

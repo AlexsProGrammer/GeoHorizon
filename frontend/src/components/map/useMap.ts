@@ -31,6 +31,8 @@ export function useMap(container: RefObject<HTMLDivElement>): maplibregl.Map | n
           maxZoom: 22,
         })
         map = created
+        created.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+        created.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
         created.on('load', () => {
           addOverlays(created)
           setReady(created)

@@ -80,7 +80,10 @@ def point_view(model: TerrainModel, lng: float, lat: float, params: Mapping) -> 
     rings, used_spacing_m = _rings(azimuths.size, radius_m, spacing_m, full_circle)
     samples = _dots(model, x, y, lng, lat, observer_height, azimuths, radius_m, used_spacing_m,
                     rings)
-    warnings = model.warnings + horizon_warnings(summary["checked_km"], params["horizon_km"])
+    shortest = float(azimuths[int(np.argmin(result.checked_m))])
+    warnings = model.warnings + horizon_warnings(
+        summary["checked_km"], params["horizon_km"], azimuth=round(shortest, 2)
+    )
     if used_spacing_m != spacing_m:
         warnings.append({
             "code": "SPACING_WIDENED",

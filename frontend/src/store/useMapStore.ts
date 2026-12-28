@@ -15,6 +15,7 @@ import {
   type ServerLimits,
   type Warning,
 } from '../services/api'
+import { DEFAULT_SETTINGS } from '../services/defaults'
 import { estimateGridPointCount, pointInCoverage } from '../services/geometry'
 import { FINAL_STATES, isRunning } from '../services/jobTracker'
 import {
@@ -82,7 +83,13 @@ const NEW_RUN: Run = {
 }
 
 /** Settings that only change what is shown, never the request. */
-type ViewSettings = SpotFilters & { goal: Goal; terrainExaggeration: number }
+type ViewSettings = SpotFilters & { goal: Goal; terrainExaggeration: number; hillShading: boolean }
+
+/** What ``reset`` removed, to bring it back. */
+type ResetCopy = Pick<
+  MapState,
+  'observer' | 'searchPolygon' | 'draftVertices' | 'estimatedPointCount' | 'runs'
+>
 
 export interface MapState extends Settings, ViewSettings {
   observer: [number, number] | null // lng, lat
@@ -102,6 +109,9 @@ export interface MapState extends Settings, ViewSettings {
   highlight: number | null // feature index of the hovered spot
   focus: { center: [number, number] } | null // where the map should fly to
   chartAzimuth: number | null // direction hovered in the horizon chart
+
+  undo: ResetCopy | null // after a reset
+  seenNotes: string[] // warning codes whose note has opened once
 
   notice: string | null
   hover: HoverInfo | null
@@ -132,6 +142,9 @@ export interface MapState extends Settings, ViewSettings {
   loadResult: (mode?: SearchMode) => Promise<void>
   dismissJob: () => void
   reset: () => void
+  undoReset: () => void
+  forgetUndo: () => void
+  seeNotes: (codes: string[]) => void
   loadDatasets: () => Promise<void>
   refreshLimits: () => Promise<void>
 }
@@ -141,6 +154,12 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const requestOf = (state: MapState) => buildRequest(state)
 
 export const currentRun = (state: MapState) => state.runs[state.searchMode]
+
+/** Of the running calculation, otherwise of the result that is shown. */
+export const activeWarnings = (state: MapState) => {
+  const { result, jobState, warnings } = currentRun(state)
+  return isRunning(jobState) || !result ? warnings : result.meta.warnings
+}
 
 /** The result was calculated with other settings than the ones shown. */
 export const isOutdated = (state: MapState) => {
@@ -180,21 +199,8 @@ export const useMapStore = create<MapState>((set, get) => {
   }
 
   return {
+    ...DEFAULT_SETTINGS,
     observer: null,
-    radiusKm: 10,
-    azimuth: 270,
-    fov: 40,
-    panoramicMode: false,
-    targetAltitudeDeg: 2,
-    horizonKm: 100,
-    observerHeight: 1.8,
-    treeHeight: 30,
-    buildingHeight: 15,
-    displaySpacingM: 50,
-    gridStepM: 50,
-    skipBuildingsWater: true,
-    skipDenseForest: false,
-    maxPathDistanceM: null,
     goal: 'sky',
     minScore: null,
     maxBlockedDeg: null,
@@ -211,11 +217,12 @@ export const useMapStore = create<MapState>((set, get) => {
 
     runs: { point: NEW_RUN, area: NEW_RUN },
     legendVisibility: { green: true, yellow: true, red: true, grey: true },
-    terrainExaggeration: 1,
     highlight: null,
     focus: null,
     chartAzimuth: null,
 
+    undo: null,
+    seenNotes: [],
     notice: null,
     hover: null,
 
@@ -246,6 +253,7 @@ export const useMapStore = create<MapState>((set, get) => {
     },
 
     openView: ({ searchMode, vertices, dataset, observer, ...settings }) => {
+      set({ undo: null })
       if (searchMode) get().setSearchMode(searchMode)
       get().set(settings)
       if (dataset) set({ dataset })
@@ -269,7 +277,7 @@ export const useMapStore = create<MapState>((set, get) => {
         set({ notice: 'No elevation data here. Click inside the dashed outline.' })
         return false
       }
-      set({ observer: [lng, lat], notice: null })
+      set({ observer: [lng, lat], notice: null, undo: null })
       return true
     },
 
@@ -281,6 +289,7 @@ export const useMapStore = create<MapState>((set, get) => {
       const outside = selected && !pointInCoverage(vertex[0], vertex[1], selected.coverage)
       set({
         draftVertices: [...draftVertices, vertex],
+        undo: null,
         notice: outside ? 'This corner has no elevation data (outside the dashed outline).' : null,
       })
     },
@@ -316,6 +325,7 @@ export const useMapStore = create<MapState>((set, get) => {
       const request = requestOf(state)
       if (!request || !validRequest(state)) return
       const mode = state.searchMode
+      set({ undo: null })
       stopJob(mode)
       const current = state.runs[mode].submission + 1
       const replaced = () => get().runs[mode].submission !== current
@@ -409,12 +419,15 @@ export const useMapStore = create<MapState>((set, get) => {
     dismissJob: () => patch(get().searchMode, NO_JOB),
 
     reset: () => {
+      const { observer, searchPolygon, draftVertices, estimatedPointCount, runs } = get()
+      const undo = { observer, searchPolygon, draftVertices, estimatedPointCount, runs }
       const emptied = (mode: SearchMode): Run => {
         stopJob(mode)
         // The count goes on, so that late answers are still recognised.
         return { ...NEW_RUN, submission: get().runs[mode].submission + 1 }
       }
       set({
+        undo,
         observer: null,
         searchPolygon: null,
         draftVertices: [],
@@ -425,6 +438,30 @@ export const useMapStore = create<MapState>((set, get) => {
         notice: null,
       })
     },
+
+    undoReset: () => {
+      const { undo } = get()
+      if (!undo) return
+      const restored = (mode: SearchMode): Run => {
+        const saved = undo.runs[mode]
+        const submission = get().runs[mode].submission + 1
+        // The reset stopped a running job on the server.
+        return isRunning(saved.jobState)
+          ? { ...saved, jobState: 'CANCELLED', step: 'Cancelled', submission }
+          : { ...saved, submission }
+      }
+      set({ ...undo, runs: { point: restored('point'), area: restored('area') }, undo: null })
+      // A result that was on its way when the reset came.
+      for (const mode of ['point', 'area'] as const) {
+        const { jobState, pendingKey } = get().runs[mode]
+        if (jobState === 'SUCCESS' && pendingKey !== null) void get().loadResult(mode)
+      }
+    },
+
+    forgetUndo: () => set({ undo: null }),
+
+    seeNotes: (codes) =>
+      set((state) => ({ seenNotes: [...new Set([...state.seenNotes, ...codes])] })),
 
     refreshLimits: async () => {
       try {

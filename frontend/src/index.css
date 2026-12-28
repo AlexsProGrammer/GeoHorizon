@@ -24,11 +24,34 @@
 }
 
 .gh-handle {
-  height: 1.25rem;
-  width: 1.25rem;
-  border: 3px solid #fff;
-  border-radius: 9999px;
-  background: #1e78ff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+  height: 2rem;
+  width: 2rem;
   cursor: grab;
+}
+
+/* The arrow that turns the view direction. */
+.gh-handle svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 40%));
+}
+
+/* The zoom buttons go below the compass. */
+.maplibregl-ctrl-top-right {
+  margin-top: 3.75rem;
+}
+
+/* Targets of at least 44 px for fingers. */
+@media (max-width: 767px) {
+  .gh-sheet :is(button, a, select, summary, input, label:has(input[type='checkbox'])) {
+    min-height: 44px;
+  }
+
+  .gh-sheet :is(a, summary) {
+    align-content: center;
+  }
+
+  .maplibregl-ctrl-group button {
+    height: 44px;
+    width: 44px;
+  }
 }

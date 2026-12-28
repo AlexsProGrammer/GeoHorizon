@@ -1,0 +1,75 @@
+import { useEffect } from 'react'
+import { Ban, Play } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
+import { canCalculate, currentRun, isOutdated, useMapStore } from '../../store/useMapStore'
+import { isRunning } from '../../services/jobTracker'
+import { areaLimitError, expectedSeconds, formatDuration } from '../../services/request'
+
+const UNDO_MS = 10_000
+
+/** Always visible: what a calculation costs, and the button that starts it. */
+export default function CalculateBar() {
+  const { searchMode, searchPolygon, gridStepM, points, limits, fov, undo } = useMapStore(
+    useShallow((s) => ({
+      searchMode: s.searchMode, searchPolygon: s.searchPolygon, gridStepM: s.gridStepM,
+      points: s.estimatedPointCount, limits: s.limits,
+      fov: s.panoramicMode ? 360 : s.fov, undo: s.undo,
+    })),
+  )
+  const ready = useMapStore(canCalculate)
+  const outdated = useMapStore(isOutdated)
+  const running = useMapStore((s) => isRunning(currentRun(s).jobState))
+  const hasPosition = useMapStore((s) => s.observer !== null)
+  const { calculate, cancel, undoReset, forgetUndo } = useMapStore.getState()
+
+  useEffect(() => {
+    if (!undo) return
+    const timer = setTimeout(forgetUndo, UNDO_MS)
+    return () => clearTimeout(timer)
+  }, [undo, forgetUndo])
+
+  const area = searchMode === 'area'
+  const limitError = area ? areaLimitError(searchPolygon, gridStepM, limits) : null
+  const expected = limitError ? null : expectedSeconds(points, fov, limits.rays_per_s)
+  const hint = area
+    ? searchPolygon
+      ? `≈ ${points.toLocaleString()} positions${
+          expected === null ? '' : `, about ${formatDuration(expected)}`
+        }`
+      : 'Draw an area on the map, then click “Finish area”.'
+    : hasPosition
+      ? null
+      : 'Click the map to set your position.'
+
+  return (
+    <div className="flex shrink-0 flex-col gap-1.5 border-t border-zinc-200 bg-white px-4 py-2">
+      {undo && (
+        <p className="flex items-center justify-between text-xs text-zinc-700">
+          Everything was reset.
+          <button onClick={undoReset} className="font-semibold text-emerald-700 underline">
+            Undo
+          </button>
+        </p>
+      )}
+      {outdated && (
+        <p className="text-xs font-semibold text-amber-700">Settings changed, calculate again.</p>
+      )}
+      {limitError ? (
+        <p className="text-xs font-semibold text-red-600">{limitError}</p>
+      ) : (
+        hint && <p className="text-center text-xs text-zinc-500">{hint}</p>
+      )}
+      {running ? (
+        <button onClick={() => void cancel()}
+          className="flex items-center justify-center gap-2 rounded-md bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700">
+          <Ban size={16} /> Cancel
+        </button>
+      ) : (
+        <button onClick={() => void calculate()} disabled={!ready}
+          className="flex items-center justify-center gap-2 rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">
+          <Play size={16} /> Calculate
+        </button>
+      )}
+    </div>
+  )
+}

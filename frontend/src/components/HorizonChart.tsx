@@ -8,6 +8,7 @@ const HEIGHT = 150
 const LEFT = 30
 const BOTTOM = 18
 const TOP = 6
+const LABEL_PX = 12
 const FILL = { open: '#94a3b8', tight: QUALITY.yellow.color, blocked: QUALITY.red.color }
 
 /** The skyline as one stepped shape per status. */
@@ -73,7 +74,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
                   ? 'no elevation data'
                   : `${hovered.angle_deg.toFixed(1)}° high, ${hovered.blocker_km.toFixed(2)} km away`
               }${hovered.status === 'unknown' ? ' (unknown)' : ''}`
-            : `Target altitude ${target}°. Hover for details.`}
+            : `Free above ${target}°. Hover for details.`}
         </p>
       </div>
       <p className="sr-only">{summary}</p>
@@ -110,7 +111,8 @@ export default function HorizonChart({ result }: { result: PointView }) {
           <line x1={LEFT} x2={width} y1={y(0)} y2={y(0)} stroke="#a1a1aa" strokeWidth="1" />
           <line x1={LEFT} x2={width} y1={y(target)} y2={y(target)} stroke="#1d4ed8"
             strokeWidth="1.5" strokeDasharray="6 3" />
-          {[model.yMin, 0, model.yMax].map((angle) => (
+          {/* The lowest label is left out where it would overlap the 0° one. */}
+          {[...(y(model.yMin) - y(0) < LABEL_PX ? [] : [model.yMin]), 0, model.yMax].map((angle) => (
             <text key={angle} x={LEFT - 4} y={y(angle) + 3} textAnchor="end" fontSize="10"
               fill="#71717a">
               {angle}°

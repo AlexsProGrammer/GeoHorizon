@@ -233,3 +233,13 @@ def test_a_spacing_within_the_limit_is_kept():
 
     assert result["meta"]["display_spacing_m"] == 50.0
     assert result["meta"]["warnings"] == []
+
+
+def test_horizon_warning_says_how_far_and_where():
+    from app.engine.scoring import horizon_warnings
+
+    point, = horizon_warnings(9.0, 100.0, azimuth=270.0)
+    assert point["params"] == {"min_checked_km": 9.0, "azimuth": 270.0}
+    area, = horizon_warnings(9.0, 100.0)
+    assert area["params"] == {"min_checked_km": 9.0}
+    assert horizon_warnings(100.0, 100.0) == []

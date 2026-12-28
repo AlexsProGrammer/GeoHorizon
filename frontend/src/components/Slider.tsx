@@ -8,11 +8,12 @@ interface Props {
   max: number
   step: number
   help?: string
+  suffix?: string // shown after the value
   onChange: (value: number) => void
 }
 
 /** A slider with a number input for exact values. */
-export default function Slider({ label, value, unit, min, max, step, help, onChange }: Props) {
+export default function Slider({ label, value, unit, min, max, step, help, suffix, onChange }: Props) {
   // What is being typed; applied while valid, clamped when the input is left.
   const [draft, setDraft] = useState<string | null>(null)
 
@@ -45,7 +46,9 @@ export default function Slider({ label, value, unit, min, max, step, help, onCha
             onKeyDown={(e) => e.key === 'Enter' && commit()}
             className="w-20 rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-right text-sm text-zinc-800"
           />
-          <span className="w-6">{unit}</span>
+          <span className={suffix ? 'w-8' : 'w-6'}>
+            {unit} {suffix}
+          </span>
         </span>
       </div>
       <input

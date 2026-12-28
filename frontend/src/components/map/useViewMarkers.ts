@@ -1,13 +1,20 @@
-/** Numbered markers of the best spots, and the handle that turns the cone. */
+/** Numbered markers of the best spots, and the arrow that turns the cone. */
 
 import { useEffect, useMemo, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { bearingDeg, destinationPoint } from '../../services/geometry'
 import { rankSpots } from '../../services/spots'
 import { currentRun, useMapStore } from '../../store/useMapStore'
+import { setHandleLine } from './layers'
 
 const HANDLE_DISTANCE_PX = 110
 const METRES_PER_PIXEL_AT_ZOOM_0 = 78_271.5 // 512 px tiles, at the equator
+
+// Points up, which is north before it is turned.
+const ARROW =
+  '<svg viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">' +
+  '<path d="M12 3 21 20 12 16 3 20Z" fill="#1e78ff" stroke="#fff" stroke-width="2" ' +
+  'stroke-linejoin="round"/></svg>'
 
 function element(className: string): HTMLButtonElement {
   const button = document.createElement('button')
@@ -77,20 +84,28 @@ export function useRotateHandle(map: maplibregl.Map | null, centre: [number, num
     if (!map || !shown) return
     const button = element('gh-handle')
     button.title = 'Drag to turn the view direction'
+    button.innerHTML = ARROW
     button.addEventListener('click', (e) => e.stopPropagation())
-    const marker = new maplibregl.Marker({ element: button, draggable: true })
+    // Turns and tilts with the map.
+    const marker = new maplibregl.Marker({
+      element: button, draggable: true, rotationAlignment: 'map', pitchAlignment: 'map',
+    })
     let dragging = false
 
     place.current = () => {
       const { centre, azimuth } = latest.current
-      if (!centre || dragging) return
+      if (!centre) return
       // The same distance on screen at every zoom.
       const metres =
         (HANDLE_DISTANCE_PX *
           METRES_PER_PIXEL_AT_ZOOM_0 *
           Math.cos((centre[1] * Math.PI) / 180)) /
         2 ** map.getZoom()
-      marker.setLngLat(destinationPoint(centre[0], centre[1], metres, azimuth))
+      const end = destinationPoint(centre[0], centre[1], metres, azimuth)
+      setHandleLine(map, [centre, end])
+      marker.setRotation(azimuth)
+      // While dragging the pointer places the arrow.
+      if (!dragging) marker.setLngLat(end)
     }
     place.current()
     marker.addTo(map)
@@ -112,6 +127,8 @@ export function useRotateHandle(map: maplibregl.Map | null, centre: [number, num
       map.off('zoom', onZoom)
       place.current = () => {}
       marker.remove()
+      // Not when the whole map is going away.
+      if (map.style) setHandleLine(map, null)
     }
   }, [map, shown])
 

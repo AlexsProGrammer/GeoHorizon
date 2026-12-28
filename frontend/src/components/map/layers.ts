@@ -71,40 +71,69 @@ const dotPaint = (category: Expression, radius: number, far: number, near: numbe
     }),
   }) as maplibregl.CircleLayerSpecification['paint']
 
+/** Result layers go below the names of the base map. */
+const firstNames = (map: maplibregl.Map) =>
+  map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id
+
 function addShape(map: maplibregl.Map, id: string, color: string, opacity: number) {
+  const below = firstNames(map)
   map.addSource(id, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: `${id}-fill`, type: 'fill', source: id,
     paint: { 'fill-color': color, 'fill-opacity': opacity },
-  })
+  }, below)
   map.addLayer({
     id: `${id}-line`, type: 'line', source: id,
     paint: { 'line-color': color, 'line-width': 2 },
-  })
+  }, below)
+}
+
+/** Diagonal lines, for areas without obstacle data. */
+function hatchImage(size = 8): ImageData {
+  const image = new ImageData(size, size)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if ((x + y) % size < 2) image.data.set([120, 53, 15, 160], 4 * (y * size + x))
+    }
+  }
+  return image
 }
 
 export function addOverlays(map: maplibregl.Map) {
+  const below = firstNames(map)
   addShape(map, 'gh-elevation-coverage', '#7c3aed', 0.08)
   addShape(map, 'gh-obstacle-coverage', '#b45309', 0.08)
   map.addSource('gh-coverage', { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: 'gh-coverage', type: 'line', source: 'gh-coverage',
     paint: { 'line-color': '#52525b', 'line-width': 2, 'line-dasharray': [3, 2] },
-  })
+  }, below)
   addShape(map, 'gh-cone', '#1e78ff', 0.18)
   addShape(map, 'gh-search', '#10b981', 0.14)
   addShape(map, 'gh-draft', '#f97316', 0.22)
+  map.addImage('gh-hatch', hatchImage())
+  map.addSource('gh-uncovered', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-uncovered', type: 'fill', source: 'gh-uncovered',
+    // Without antialiasing no seams show between the strips.
+    paint: { 'fill-pattern': 'gh-hatch', 'fill-antialias': false },
+  }, below)
+  map.addSource('gh-handle-line', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-handle-line', type: 'line', source: 'gh-handle-line',
+    paint: { 'line-color': '#1e78ff', 'line-width': 2 },
+  }, below)
   map.addSource('gh-ray', { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: 'gh-ray', type: 'line', source: 'gh-ray',
     paint: { 'line-color': '#18181b', 'line-width': 2 },
-  })
+  }, below)
 
   map.addSource(LAYERS.pointDots, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: LAYERS.pointDots, type: 'circle', source: LAYERS.pointDots,
     paint: dotPaint(DOT_CATEGORY, 4, 11, 15),
-  })
+  }, below)
   map.addSource(LAYERS.arcs, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: LAYERS.arcs, type: 'line', source: LAYERS.arcs,
@@ -112,12 +141,12 @@ export function addOverlays(map: maplibregl.Map) {
       'line-color': colorByQuality(ARC_CATEGORY),
       'line-width': byQuality(ARC_CATEGORY, { green: 5, yellow: 5, red: 8, grey: 5 }),
     },
-  })
+  }, below)
   map.addSource(LAYERS.areaDots, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: LAYERS.areaDots, type: 'circle', source: LAYERS.areaDots,
     paint: dotPaint(SCORE_CATEGORY, 6, 10, 14),
-  })
+  }, below)
 }
 
 function setData(map: maplibregl.Map, id: string, data: Feature<Geometry> | FeatureCollection | null) {
@@ -290,4 +319,37 @@ export function setTerrain(map: maplibregl.Map, dataset: string | null, exaggera
   }
   map.setTerrain(id ? { source: id, exaggeration } : null)
   if (active && active !== id && map.getSource(active)) map.removeSource(active)
+}
+
+export function setUncovered(map: maplibregl.Map, uncovered: MultiPolygon | null) {
+  setData(map, 'gh-uncovered', uncovered && { type: 'Feature', properties: {}, geometry: uncovered })
+}
+
+export function setHandleLine(map: maplibregl.Map, line: [number, number][] | null) {
+  setData(map, 'gh-handle-line', line && {
+    type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line },
+  })
+}
+
+// Its own source: MapLibre advises against sharing one with the 3D terrain.
+export function setHillshade(map: maplibregl.Map, dataset: string | null, shown: boolean) {
+  const source = dataset && shown ? `hillshade-${dataset}` : null
+  const present = map.getLayer('gh-hillshade')
+  if (present && present.source !== source) {
+    const old = present.source
+    map.removeLayer('gh-hillshade')
+    map.removeSource(old)
+  }
+  if (!source || map.getSource(source)) return
+  map.addSource(source, {
+    type: 'raster-dem',
+    tiles: [terrainTileUrl(dataset!)],
+    tileSize: 256,
+    maxzoom: 15,
+    encoding: 'mapbox',
+  })
+  map.addLayer(
+    { id: 'gh-hillshade', type: 'hillshade', source, paint: { 'hillshade-exaggeration': 0.3 } },
+    'roads-casing', // below the roads
+  )
 }

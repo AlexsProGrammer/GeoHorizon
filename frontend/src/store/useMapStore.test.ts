@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../services/api'
 import type { AnalysisResult, JobRecord, JobState } from '../services/api'
-import { canCalculate, isOutdated, useMapStore } from './useMapStore'
+import { canCalculate, currentRun, isFaded, isOutdated, useMapStore } from './useMapStore'
 
 vi.mock('../services/api')
 
 const store = () => useMapStore.getState()
+/** The job and result of the mode that is shown. */
+const run = () => currentRun(store())
 const initial = useMapStore.getState()
 
 const record = (state: JobState, extra: Partial<JobRecord> = {}): JobRecord => ({
@@ -42,14 +44,14 @@ describe('jobs', () => {
     await store().cancel()
     store().applyJob(record('RUNNING'))
     store().applyJob(record('SUCCESS'))
-    expect(store().jobState).toBe('CANCELLED')
+    expect(run().jobState).toBe('CANCELLED')
     expect(api.fetchResult).not.toHaveBeenCalled()
   })
 
   it('ignores updates of another job', async () => {
     await submit()
     store().applyJob(record('SUCCESS', { id: 'old' }))
-    expect(store().jobState).toBe('QUEUED')
+    expect(run().jobState).toBe('QUEUED')
   })
 
   it('cancels a job that is still being sent', async () => {
@@ -59,24 +61,25 @@ describe('jobs', () => {
     await store().cancel()
     answer({ task_id: 'job', warnings: [] })
     await sending
-    expect(store().taskId).toBeNull()
+    expect(run().taskId).toBeNull()
     expect(api.cancelJob).toHaveBeenCalledWith('job')
   })
 
   it('keeps one result per mode', async () => {
     await submit()
     store().applyJob(record('SUCCESS'))
-    await vi.waitFor(() => expect(store().result).toBe(RESULT))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
     store().setSearchMode('area')
-    expect(store().result).toBeNull()
+    expect(run().result).toBeNull()
     store().setSearchMode('point')
-    expect(store().result).toBe(RESULT)
+    expect(run().result).toBe(RESULT)
     expect(isOutdated(store())).toBe(false)
   })
 
   it('checks a spot of an area result and goes back without calculating', async () => {
     useMapStore.setState({
-      dataset: 'dem.tif', searchMode: 'area', result: RESULT, resultKey: 'area request',
+      dataset: 'dem.tif', searchMode: 'area',
+      runs: { ...initial.runs, area: { ...initial.runs.area, result: RESULT, resultKey: 'area request' } },
     })
     await store().checkSpot(12.7, 47.9)
     expect(store().searchMode).toBe('point')
@@ -84,15 +87,15 @@ describe('jobs', () => {
     expect(api.startPointView).toHaveBeenCalledTimes(1)
 
     store().setSearchMode('area')
-    expect(store().result).toBe(RESULT)
-    expect(store().resultKey).toBe('area request')
+    expect(run().result).toBe(RESULT)
+    expect(run().resultKey).toBe('area request')
     expect(api.startAreaSearch).not.toHaveBeenCalled()
   })
 
   it('switches the goal without a request and keeps the result current', async () => {
     await submit()
     store().applyJob(record('SUCCESS'))
-    await vi.waitFor(() => expect(store().result).toBe(RESULT))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
     vi.mocked(api.startPointView).mockClear()
     store().set({ goal: 'far', minScore: 0.5 })
     expect(isOutdated(store())).toBe(false)
@@ -109,40 +112,123 @@ describe('jobs', () => {
     expect(store().estimatedPointCount).toBeGreaterThan(0)
   })
 
-  it('cancels the running job when the mode changes', async () => {
+  const drawArea = () =>
+    store().openView({
+      searchMode: 'area', vertices: [[12.6, 47.8], [12.61, 47.8], [12.61, 47.81]],
+    })
+
+  /** A finished point calculation, then settings that differ from it. */
+  async function finished() {
+    await submit()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
+    store().set({ targetAltitudeDeg: 5 })
+  }
+
+  it('keeps the job running when the mode changes', async () => {
     await submit()
     store().setSearchMode('area')
-    expect(api.cancelJob).toHaveBeenCalledWith('job')
-    expect(store().jobState).toBeNull()
+    expect(api.cancelJob).not.toHaveBeenCalled()
+    expect(run().jobState).toBeNull()
+    expect(store().runs.point.jobState).toBe('QUEUED')
+  })
+
+  it('gives a result to its own mode while the other one is shown', async () => {
+    await submit()
+    store().setSearchMode('area')
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(store().runs.point.result).toBe(RESULT))
+    expect(run().result).toBeNull()
+    store().setSearchMode('point')
+    expect(run().result).toBe(RESULT)
+  })
+
+  it('cancels only the job of the mode that starts again', async () => {
+    vi.mocked(api.startAreaSearch).mockResolvedValue({ task_id: 'area', warnings: [] })
+    await submit()
+    drawArea()
+    await store().calculate()
+    expect(api.cancelJob).not.toHaveBeenCalled()
+
+    vi.mocked(api.startPointView).mockResolvedValue({ task_id: 'second', warnings: [] })
+    store().setSearchMode('point')
+    await store().calculate()
+    expect(vi.mocked(api.cancelJob).mock.calls).toEqual([['job']])
+    expect(store().runs.area.taskId).toBe('area')
+  })
+
+  it('cancels both jobs on reset', async () => {
+    vi.mocked(api.startAreaSearch).mockResolvedValue({ task_id: 'area', warnings: [] })
+    await submit()
+    drawArea()
+    await store().calculate()
+    store().reset()
+    expect(vi.mocked(api.cancelJob).mock.calls).toEqual([['job'], ['area']])
+  })
+
+  it('ignores the answer to a replaced submission', async () => {
+    let answer: (value: api.Submitted) => void = () => {}
+    vi.mocked(api.startPointView).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const first = submit()
+    vi.mocked(api.startPointView).mockResolvedValue({ task_id: 'second', warnings: [] })
+    await submit()
+    answer({ task_id: 'first', warnings: [] })
+    await first
+    expect(run().taskId).toBe('second')
+    expect(api.cancelJob).toHaveBeenCalledWith('first')
+  })
+
+  it('shows the old result, faded, until the new one arrives', async () => {
+    await finished()
+    vi.mocked(api.startPointView).mockResolvedValue({ task_id: 'second', warnings: [] })
+    await store().calculate()
+    expect(run().result).toBe(RESULT)
+    expect(isFaded(store())).toBe(true)
+
+    const next = { ...RESULT }
+    vi.mocked(api.fetchResult).mockResolvedValue(next)
+    store().applyJob(record('SUCCESS', { id: 'second' }))
+    await vi.waitFor(() => expect(run().result).toBe(next))
+    expect(isFaded(store())).toBe(false)
+  })
+
+  it.each(['FAILURE', 'CANCELLED'] as const)('keeps the old result after %s', async (state) => {
+    await finished()
+    await store().calculate()
+    if (state === 'CANCELLED') await store().cancel()
+    else store().applyJob(record(state, { error: 'No' }))
+    expect(run().result).toBe(RESULT)
+    expect(run().jobState).toBe(state)
+    expect(isOutdated(store())).toBe(true)
   })
 
   it('shows the error of the job', async () => {
     await submit()
     store().applyJob(record('FAILURE', { error: 'Outside the data' }))
-    expect(store().errorMessage).toBe('Outside the data')
+    expect(run().errorMessage).toBe('Outside the data')
   })
 
   it('shows why a request was refused', async () => {
     vi.mocked(api.startPointView).mockRejectedValue(new Error('The position is outside.'))
     await submit()
-    expect(store().jobState).toBe('FAILURE')
-    expect(store().errorMessage).toBe('The position is outside.')
+    expect(run().jobState).toBe('FAILURE')
+    expect(run().errorMessage).toBe('The position is outside.')
   })
 
   it('can load a result again after a failure', async () => {
     vi.mocked(api.fetchResult).mockRejectedValueOnce(new Error('network'))
     await submit()
     store().applyJob(record('SUCCESS'))
-    await vi.waitFor(() => expect(store().resultError).toBe('network'))
+    await vi.waitFor(() => expect(run().resultError).toBe('network'))
     await store().loadResult()
-    expect(store().resultError).toBeNull()
-    expect(store().result).toBe(RESULT)
+    expect(run().resultError).toBeNull()
+    expect(run().result).toBe(RESULT)
   })
 
   it('marks the result as outdated when a setting changes', async () => {
     await submit()
     store().applyJob(record('SUCCESS'))
-    await vi.waitFor(() => expect(store().result).toBe(RESULT))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
     expect(isOutdated(store())).toBe(false)
     store().set({ targetAltitudeDeg: 5 })
     expect(isOutdated(store())).toBe(true)

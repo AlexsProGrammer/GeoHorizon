@@ -1,17 +1,18 @@
 import { AlertTriangle, Info } from 'lucide-react'
 import { useEffect } from 'react'
-import { isOutdated, useMapStore } from '../store/useMapStore'
+import { currentRun, isOutdated, useMapStore } from '../store/useMapStore'
+import { isRunning } from '../services/jobTracker'
 
 const NOTICE_MS = 6000
 
 /** Warnings of the result, the outdated flag and short messages. */
 export default function ResultNotices() {
-  const result = useMapStore((s) => s.result)
-  const jobWarnings = useMapStore((s) => s.warnings)
+  const { result, jobState, warnings: jobWarnings } = useMapStore(currentRun)
   const outdated = useMapStore(isOutdated)
   const notice = useMapStore((s) => s.notice)
   const showNotice = useMapStore((s) => s.showNotice)
-  const warnings = result?.meta.warnings ?? jobWarnings
+  // While a new calculation runs, its warnings count, not those of the old result.
+  const warnings = isRunning(jobState) || !result ? jobWarnings : result.meta.warnings
 
   useEffect(() => {
     if (!notice) return

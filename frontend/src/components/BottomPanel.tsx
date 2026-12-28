@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react'
-import { useMapStore } from '../store/useMapStore'
+import { currentRun, useMapStore } from '../store/useMapStore'
 import { download, pointSpot, toGeoJson, toGpx } from '../services/export'
 import { geoUri } from '../services/share'
 import HorizonChart from './HorizonChart'
@@ -8,9 +8,9 @@ import ResultsPanel, { buttonClass } from './ResultsPanel'
 
 /** Below the map: the best spots of an area, or the horizon of a point. */
 export default function BottomPanel() {
-  const result = useMapStore((s) => s.result)
+  const result = useMapStore((s) => currentRun(s).result)
   const searchMode = useMapStore((s) => s.searchMode)
-  const hasAreaResult = useMapStore((s) => Boolean(s.stash.area?.result))
+  const hasAreaResult = useMapStore((s) => Boolean(s.runs.area.result))
   const goal = useMapStore((s) => s.goal)
   const setSearchMode = useMapStore((s) => s.setSearchMode)
   const [open, setOpen] = useState(true)

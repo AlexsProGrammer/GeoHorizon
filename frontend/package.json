@@ -1,28 +1,31 @@
 {
   "name": "geohorizon-frontend",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "preview": "vite preview --host 0.0.0.0 --port 3000"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.0",
     "lucide-react": "^0.469.0",
-    "maplibre-gl": "^4.7.1",
+    "maplibre-gl": "^5.24.2",
     "pmtiles": "^4.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
-    "@maplibre/maplibre-gl-style-spec": "^20.4.0",
+    "@maplibre/maplibre-gl-style-spec": "^24.10.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.0.0",
     "@types/geojson": "^7946.0.0",
+    "@types/node": "^22.20.8",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

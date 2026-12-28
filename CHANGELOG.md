@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.2] - Unreleased
+Map stability and safe results (audit 2 plan 01).
+
+**Upgrading:**
+- Rebuild the images:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. No data or settings
+  change.
+- With the development setup, the frontend container has to be rebuilt to get the new MapLibre.
+
+### Added
+- Browser tests of the real map against a mocked server (`npm run test:e2e`), run by CI.
+- A progress ring on the Point or Area tab while its calculation runs in the background.
+- CI fails on a known security issue of high severity in the frontend's packages (`npm audit`).
+
+### Changed
+- MapLibre GL 4.7 is replaced by 5.24.
+- Point and area mode each have their own calculation. Switching the tab no longer cancels it, and
+  both can run at the same time. Starting again cancels only the job of the same mode; "Reset"
+  cancels both.
+- The old result stays on the map, faded, until the new one arrives. It is also still there after a
+  failed or cancelled calculation.
+
+### Fixed
+- Opening a shared point link left the map blank after the next calculation.
+
+### Security
+- The MapLibre upgrade fixes a cross-site scripting issue
+  ([GHSA-jrc7-96c5-q579](https://github.com/advisories/GHSA-jrc7-96c5-q579)).
+
 ## [0.4.1] - Unreleased
 Cleanup, documentation and deployment (audit plan 07).
 

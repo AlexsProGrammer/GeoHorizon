@@ -8,6 +8,8 @@ frontend/.vite/
 frontend/dist/
 frontend/.cache/
 frontend/.pnpm-store/
+frontend/test-results/
+frontend/playwright-report/
 
 # Virtual environments
 .venv/

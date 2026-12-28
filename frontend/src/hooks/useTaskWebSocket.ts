@@ -1,10 +1,16 @@
 import { useEffect } from 'react'
-import { useMapStore } from '../store/useMapStore'
+import { useMapStore, type SearchMode } from '../store/useMapStore'
 import { fetchJob } from '../services/api'
 import { trackJob } from '../services/jobTracker'
 
+/** Follow the jobs of both modes, also of the one that is not shown. */
 export function useTaskWebSocket() {
-  const taskId = useMapStore((s) => s.taskId)
+  useFollow('point')
+  useFollow('area')
+}
+
+function useFollow(mode: SearchMode) {
+  const taskId = useMapStore((s) => s.runs[mode].taskId)
 
   useEffect(() => {
     if (!taskId) return
@@ -17,7 +23,11 @@ export function useTaskWebSocket() {
         openSocket: (url) => new WebSocket(url),
         fetchJob: () => fetchJob(taskId),
       },
-      { onRecord: applyJob, onLost: loseJob, onConnection: setConnected },
+      {
+        onRecord: applyJob,
+        onLost: (message) => loseJob(taskId, message),
+        onConnection: (connected) => setConnected(taskId, connected),
+      },
     )
   }, [taskId])
 }

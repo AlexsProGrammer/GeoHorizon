@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -11,7 +11,7 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 What still stands between you and useful answers:
 
 1. **The input data.** Forest heights are a guess (30 m), and that guess decides most of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
-2. **Two features break:** shared point links end in a blank map (H3), and large 360° searches are stopped before they finish (H4).
+2. **One feature breaks:** large 360° searches are stopped before they finish (H4).
 3. **Every change starts from zero.** Turning the cone or changing the target altitude recalculates everything, and nothing is cached (H6, M1).
 
 ### How to read this
@@ -26,7 +26,6 @@ What still stands between you and useful answers:
 |---|---|---|
 | H1 | The assumed tree height decides most of the result | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
-| H3 | Opening a shared point link leaves the map blank | Frontend |
 | H4 | Large 360° searches are accepted, then stopped after 10 minutes | Backend |
 | H5 | Small dot spacing creates results of hundreds of MB | Backend |
 | H6 | Changing direction or target recalculates everything | Architecture |
@@ -35,9 +34,6 @@ What still stands between you and useful answers:
 | M3 | Scores near the edge of the data are too low | Calculation |
 | M4 | If the worker is down, a job waits forever | Backend |
 | M5 | Imports can block all calculations | Backend |
-| M6 | Changing the tab cancels a running search | Frontend |
-| M7 | A new calculation deletes the old result first | Frontend |
-| M8 | MapLibre has a known security issue | Security |
 | M9 | OSM coverage can be reported too large | Data |
 | M10 | Datasets cannot be deleted | Data |
 
@@ -76,16 +72,6 @@ This needs you, not a code change:
 - **There is no far terrain.** The check distance is 100 km, but your file is 44 × 43 km. In the tests the shortest checked direction was 8–12 km, so distant mountains are missed.
 
 **Fix:** import an OSM extract for the whole elevation file and a coarse far terrain model, as described in the [data guide](README.md#data-guide). Fix H4 first or together: far terrain makes the rays longer and 360° searches slower.
-
-### H3. Opening a shared point link leaves the map blank [Tested]
-
-**Where:** [MapView.tsx:118-125](frontend/src/components/MapView.tsx#L118-L125)
-
-Open a "Copy link" address of a point, then calculate. The map turns empty and stays empty until the page is loaded again without the link. This happened every time, on desktop and phone sizes. Area links and normal clicks are not affected.
-
-The camera flight starts before the 3D terrain is switched on. MapLibre 4.7.1 then fails inside its drawing loop, hides that first error and never draws again. The map goes blank at the next size change, which is when the result panel opens.
-
-**Fix:** move the `setTerrain` effect above the `focus` effect. This was tested in a separate copy and solves it, also with a slow server. Upgrading MapLibre (M8) also solves it. Add a browser test for it: no current test opens the real map.
 
 ### H4. Large 360° searches are accepted, then stopped after 10 minutes [Tested, total time calculated]
 
@@ -226,32 +212,6 @@ There is no way to remove an imported file, so an outdated OSM extract stays act
 
 ---
 
-## Medium: frontend and security
-
-### M6. Changing the tab cancels a running search [Tested]
-
-**Where:** [useMapStore.ts:200-204](frontend/src/store/useMapStore.ts#L200-L204)
-
-Clicking "Point" during an area search cancels it on the server without asking.
-
-**Fix:** let it continue, and show its progress in the area tab.
-
-### M7. A new calculation deletes the old result first [Code]
-
-**Where:** [useMapStore.ts:296](frontend/src/store/useMapStore.ts#L296)
-
-If the new calculation fails or is cancelled, both results are gone.
-
-**Fix:** keep the old result faded until the new one arrives.
-
-### M8. MapLibre has a known security issue [Tested]
-
-`npm audit` reports a critical cross-site scripting issue in `maplibre-gl` 4.7.1 ([advisory](https://github.com/advisories/GHSA-jrc7-96c5-q579)), fixed in 5.24.1. The practical risk here is low, because the app shows no HTML from other people.
-
-**Fix:** upgrade to version 5.24.1 or later. The type check passes with 5.24.2 without changes. It is a major update, so do it after the browser test from H3 exists. Run `npm audit` in CI.
-
----
-
 ## Low
 
 - Lanes up to about 6 m wide between buildings count as blocked, because the terrain cells are 5 m. From 8 m width the view was open in 87% of tests, from 10 m in all. [Tested]
@@ -281,16 +241,15 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
 | Step | What | Issues |
 |---|---|---|
-| 1 | Fix the blank map and add a browser test | H3 |
-| 2 | Protect against overload: limits, block size, 2° rays | H4, H5, M2 |
-| 3 | Import better data | H2, M9, M10 |
-| 4 | Write the coarse terrain and obstacle heights at import, keep the last model in memory | M1 |
-| 5 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
-| 6 | Support a measured surface model, then do the field check | H1 |
-| 7 | Rebuild the interface on top of this | uiUX.md, M6, M7 |
-| 8 | The rest | M4, M5, M8, low |
+| 1 | Protect against overload: limits, block size, 2° rays | H4, H5, M2 |
+| 2 | Import better data | H2, M9, M10 |
+| 3 | Write the coarse terrain and obstacle heights at import, keep the last model in memory | M1 |
+| 4 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
+| 5 | Support a measured surface model, then do the field check | H1 |
+| 6 | Rebuild the interface on top of this | uiUX.md |
+| 7 | The rest | M4, M5, low |
 
-Do steps 4 and 5 before the interface work: the heatmap and the live cone depend on them.
+Do steps 3 and 4 before the interface work: the heatmap and the live cone depend on them.
 
 ---
 

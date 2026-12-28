@@ -1,14 +1,10 @@
 import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react'
-import { useMapStore } from '../store/useMapStore'
+import { currentRun, useMapStore } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
 
 export default function ProgressBar() {
-  const jobState = useMapStore((s) => s.jobState)
-  const progress = useMapStore((s) => s.progress)
-  const step = useMapStore((s) => s.step)
-  const errorMessage = useMapStore((s) => s.errorMessage)
-  const connectionLost = useMapStore((s) => s.connectionLost)
-  const resultError = useMapStore((s) => s.resultError)
+  const { jobState, progress, step, errorMessage, connectionLost, resultError } =
+    useMapStore(currentRun)
   const loadResult = useMapStore((s) => s.loadResult)
   const dismiss = useMapStore((s) => s.dismissJob)
 

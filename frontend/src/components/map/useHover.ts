@@ -3,7 +3,7 @@ import type maplibregl from 'maplibre-gl'
 import { fetchElevation, type DotProperties, type ViewSummary } from '../../services/api'
 import { bearingDeg, nearestHorizonEntry } from '../../services/geometry'
 import { areaDotLines, arcLines, pointDotLines } from '../../services/hover'
-import { useMapStore, type HoverInfo } from '../../store/useMapStore'
+import { currentRun, useMapStore, type HoverInfo } from '../../store/useMapStore'
 import { LAYERS } from './layers'
 
 const ELEVATION_DELAY_MS = 150
@@ -45,7 +45,7 @@ function resultLines(map: maplibregl.Map, e: maplibregl.MapMouseEvent): string[]
   if (hit.layer.id === LAYERS.areaDots) return areaDotLines(hit.properties as ViewSummary)
   if (hit.layer.id === LAYERS.pointDots) return pointDotLines(hit.properties as DotProperties)
   // An arc covers many directions: describe the one under the cursor.
-  const { result } = useMapStore.getState()
+  const { result } = currentRun(useMapStore.getState())
   if (result?.type !== 'PointView') return []
   const entry = nearestHorizonEntry(
     result.horizon,

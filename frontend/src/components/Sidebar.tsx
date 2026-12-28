@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { Ban, Crosshair, Map as MapIcon, MapPin, Mountain, Play, X } from 'lucide-react'
-import { canCalculate, useMapStore } from '../store/useMapStore'
+import { canCalculate, currentRun, useMapStore, type SearchMode } from '../store/useMapStore'
 import { isRunning } from '../services/jobTracker'
 import { areaLimitError } from '../services/request'
 import { PRESETS } from '../services/presets'
@@ -16,7 +16,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const {
     observer, searchMode, searchPolygon, gridStepM, estimatedPointCount, radiusKm, azimuth, fov,
     displaySpacingM, panoramicMode, targetAltitudeDeg, horizonKm, treeHeight, buildingHeight,
-    observerHeight, terrainExaggeration, datasets, dataset, result, jobState,
+    observerHeight, terrainExaggeration, datasets, dataset, runs,
     set, setSearchMode, setDataset, calculate, cancel, reset, loadDatasets,
   } = state
 
@@ -24,7 +24,13 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     void loadDatasets()
   }, [loadDatasets])
 
+  const { result, jobState } = currentRun(state)
   const running = isRunning(jobState)
+  /** Progress on the tab of the other mode, whose job is otherwise not shown. */
+  const tabProgress = (mode: SearchMode) =>
+    mode !== searchMode && isRunning(runs[mode].jobState) && (
+      <ProgressRing percent={runs[mode].progress} />
+    )
   const limitError =
     searchMode === 'area' ? areaLimitError(searchPolygon, gridStepM, state.limits) : null
 
@@ -57,7 +63,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
-            <Crosshair size={15} /> Point
+            <Crosshair size={15} /> Point {tabProgress('point')}
           </button>
           <button
             onClick={() => setSearchMode('area')}
@@ -67,7 +73,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 : 'text-zinc-600 hover:text-zinc-900'
             }`}
           >
-            <MapIcon size={15} /> Area
+            <MapIcon size={15} /> Area {tabProgress('area')}
           </button>
         </div>
       </section>
@@ -327,6 +333,18 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 const selectClass = 'rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs text-zinc-800'
+
+function ProgressRing({ percent }: { percent: number }) {
+  return (
+    <svg viewBox="0 0 16 16" role="img" aria-label={`Calculating, ${percent}%`}
+      className="h-4 w-4 -rotate-90 text-emerald-600">
+      <circle cx="8" cy="8" r="6" fill="none" stroke="#d4d4d8" strokeWidth="2.5" />
+      {/* At least a small arc, so that a job that has just started shows too. */}
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2.5"
+        pathLength={100} strokeDasharray={`${Math.max(8, percent)} 100`} />
+    </svg>
+  )
+}
 
 /** A section that starts closed. */
 function Group({ title, children }: { title: string; children: ReactNode }) {

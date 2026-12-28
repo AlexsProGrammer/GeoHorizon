@@ -16,7 +16,7 @@ Date: 2026-12-28, for version 0.4.1. Based on using the app in Chrome at desktop
 | # | Change | Priority | Needs |
 |---|---|---|---|
 | 1 | Calculate button always visible, settings under "Advanced" | High | – |
-| 2 | Place names on the map | High | MapLibre 5 (audit M8) |
+| 2 | Place names on the map | High | – |
 | 3 | Click any position to see its details | High | – |
 | 4 | Live cone, width and target | High | H6 |
 | 5 | Heatmap with finer colours | High | H6 |
@@ -95,7 +95,6 @@ Turning the cone, its width or "free above" updates all of them at once.
 - **360° is simply the widest cone.** One control replaces the two modes. The full skyline is always there, and the cone marks the part that is rated.
 - **"Best direction here":** as all directions are known, suggest the widest open section for a spot, with a button to turn the cone there.
 - **Details card** when clicking a position: score, small skyline, highest obstacle, visible area, path distance and "Check this spot".
-- **A running search continues** when you look at the other tab, and the old result stays visible until the new one is ready (audit M6, M7).
 - **Edit the area:** drag corners, add or remove one, move the whole shape, undo the last corner. Today you have to clear it and start again. Also offer "Use the visible map" and "Circle around this point".
 
 ## 3. Area results: heatmap plus top spots

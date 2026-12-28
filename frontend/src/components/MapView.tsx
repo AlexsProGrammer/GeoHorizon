@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { useDataStore } from '../store/useDataStore'
-import { isOutdated, useMapStore } from '../store/useMapStore'
+import { currentRun, isFaded, useMapStore } from '../store/useMapStore'
 import { destinationPoint, pointInCoverage } from '../services/geometry'
 import Compass from './Compass'
 import HoverTooltip from './HoverTooltip'
@@ -34,8 +34,8 @@ export default function MapView() {
   const radiusKm = useMapStore((s) => s.radiusKm)
   const azimuth = useMapStore((s) => s.azimuth)
   const fov = useMapStore((s) => (s.panoramicMode ? 360 : s.fov))
-  const result = useMapStore((s) => s.result)
-  const outdated = useMapStore(isOutdated)
+  const result = useMapStore((s) => currentRun(s).result)
+  const faded = useMapStore(isFaded)
   const legendVisibility = useMapStore((s) => s.legendVisibility)
   const dataset = useMapStore((s) => s.dataset)
   const datasets = useMapStore((s) => s.datasets)
@@ -68,10 +68,10 @@ export default function MapView() {
   useEffect(() => {
     if (!map) return
     setResultStyle(map, {
-      visibility: legendVisibility, outdated, goal, radiusKm: resultRadiusKm,
+      visibility: legendVisibility, outdated: faded, goal, radiusKm: resultRadiusKm,
       minScore, maxBlockedDeg,
     })
-  }, [map, legendVisibility, outdated, goal, resultRadiusKm, minScore, maxBlockedDeg])
+  }, [map, legendVisibility, faded, goal, resultRadiusKm, minScore, maxBlockedDeg])
 
   const chartAzimuth = useMapStore((s) => s.chartAzimuth)
   useEffect(() => {
@@ -115,14 +115,16 @@ export default function MapView() {
     }
   }, [map, coverageName])
 
+  // Must stay above the flight below: one that starts before the terrain is switched on
+  // crashes MapLibre 4.
+  useEffect(() => {
+    if (map) setTerrain(map, dataset, exaggeration)
+  }, [map, dataset, exaggeration])
+
   const focus = useMapStore((s) => s.focus)
   useEffect(() => {
     if (map && focus) map.flyTo({ center: focus.center, zoom: Math.max(14, map.getZoom()) })
   }, [map, focus])
-
-  useEffect(() => {
-    if (map) setTerrain(map, dataset, exaggeration)
-  }, [map, dataset, exaggeration])
 
   return (
     <div className="relative h-full w-full">

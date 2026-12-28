@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.4.1 · [Changelog](./CHANGELOG.md)
+Version 0.4.2 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -315,6 +315,9 @@ $dc exec api pytest -m "not realdata and not db"
 $dc exec api ruff check .
 $dc exec api python -m app.benchmark
 (cd frontend && npm ci && npm run typecheck && npm test)
+# Browser tests with a mocked server; the second line is needed once.
+(cd frontend && npx playwright install chromium)
+(cd frontend && npm run test:e2e)
 ```
 
 Tests marked `db` need an empty PostGIS database in `TEST_DATABASE_URL` (never the app's own one).

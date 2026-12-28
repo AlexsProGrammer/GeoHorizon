@@ -12,6 +12,8 @@ data
 **/.ruff_cache
 **/node_modules
 **/dist
+**/test-results
+**/playwright-report
 **/.vite
 **/.cache
 **/.pnpm-store

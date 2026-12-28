@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { bearingDeg, destinationPoint } from '../../services/geometry'
 import { rankSpots } from '../../services/spots'
-import { useMapStore } from '../../store/useMapStore'
+import { currentRun, useMapStore } from '../../store/useMapStore'
 
 const HANDLE_DISTANCE_PX = 110
 const METRES_PER_PIXEL_AT_ZOOM_0 = 78_271.5 // 512 px tiles, at the equator
@@ -17,7 +17,7 @@ function element(className: string): HTMLButtonElement {
 }
 
 export function useSpotMarkers(map: maplibregl.Map | null) {
-  const result = useMapStore((s) => s.result)
+  const result = useMapStore((s) => currentRun(s).result)
   const goal = useMapStore((s) => s.goal)
   const minScore = useMapStore((s) => s.minScore)
   const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)

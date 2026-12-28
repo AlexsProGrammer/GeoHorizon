@@ -16,7 +16,7 @@ import {
   type Warning,
 } from '../services/api'
 import { estimateGridPointCount, pointInCoverage } from '../services/geometry'
-import { FINAL_STATES } from '../services/jobTracker'
+import { FINAL_STATES, isRunning } from '../services/jobTracker'
 import { areaLimitError, buildRequest, type Settings } from '../services/request'
 import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
 import type { SharedView } from '../services/share'
@@ -55,15 +55,26 @@ const NO_JOB: JobSlice = {
   warnings: [],
 }
 
-interface ModeResult {
+/** The calculation and result of one mode. */
+export interface Run extends JobSlice {
   result: AnalysisResult | null
-  resultKey: string | null
+  resultKey: string | null // the request that produced the result
+  pendingKey: string | null // the request that is being calculated
+  submission: number // counts starts, so that the answer to a replaced one is dropped
+}
+
+const NEW_RUN: Run = {
+  ...NO_JOB,
+  result: null,
+  resultKey: null,
+  pendingKey: null,
+  submission: 0,
 }
 
 /** Settings that only change what is shown, never the request. */
 type ViewSettings = SpotFilters & { goal: Goal; terrainExaggeration: number }
 
-export interface MapState extends Settings, JobSlice, ViewSettings {
+export interface MapState extends Settings, ViewSettings {
   observer: [number, number] | null // lng, lat
   searchMode: SearchMode
   searchPolygon: Feature<Polygon> | null
@@ -75,11 +86,8 @@ export interface MapState extends Settings, JobSlice, ViewSettings {
   dataset: string | null
   limits: ServerLimits
 
-  result: AnalysisResult | null
-  resultKey: string | null // the request that produced the result
+  runs: Record<SearchMode, Run> // both can calculate at the same time
   legendVisibility: QualityVisibility
-  /** The results of the other mode, kept while it is not shown. */
-  stash: Partial<Record<SearchMode, ModeResult>>
 
   highlight: number | null // feature index of the hovered spot
   focus: { center: [number, number] } | null // where the map should fly to
@@ -106,12 +114,12 @@ export interface MapState extends Settings, JobSlice, ViewSettings {
   showNotice: (message: string | null) => void
   setHover: (hover: HoverInfo | null) => void
 
-  calculate: () => Promise<void>
+  calculate: () => Promise<void> // replaces a running job of this mode
   cancel: () => Promise<void>
   applyJob: (record: JobRecord) => void
-  loseJob: (message: string) => void
-  setConnected: (connected: boolean) => void
-  loadResult: () => Promise<void>
+  loseJob: (taskId: string, message: string) => void
+  setConnected: (taskId: string, connected: boolean) => void
+  loadResult: (mode?: SearchMode) => Promise<void>
   dismissJob: () => void
   reset: () => void
   loadDatasets: () => Promise<void>
@@ -121,33 +129,46 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 const requestOf = (state: MapState) => buildRequest(state)
 
-/** The result was calculated with other settings than the ones shown. */
-export const isOutdated = (state: MapState) =>
-  state.result !== null && JSON.stringify(requestOf(state)) !== state.resultKey
+export const currentRun = (state: MapState) => state.runs[state.searchMode]
 
-export const canCalculate = (state: MapState) =>
+/** The result was calculated with other settings than the ones shown. */
+export const isOutdated = (state: MapState) => {
+  const { result, resultKey, pendingKey, jobState } = currentRun(state)
+  if (result === null) return false
+  const key = JSON.stringify(requestOf(state))
+  // Nothing to do while these very settings are being calculated.
+  return key !== resultKey && !(isRunning(jobState) && key === pendingKey)
+}
+
+/** The result on the map is outdated, or about to be replaced. */
+export const isFaded = (state: MapState) => {
+  const { result, resultError, pendingKey, jobState } = currentRun(state)
+  const arriving = jobState === 'SUCCESS' && pendingKey !== null && resultError === null
+  return result !== null && (isRunning(jobState) || arriving || isOutdated(state))
+}
+
+const validRequest = (state: MapState) =>
   requestOf(state) !== null &&
-  state.jobState !== 'QUEUED' &&
-  state.jobState !== 'RUNNING' &&
   (state.searchMode === 'point' ||
     areaLimitError(state.searchPolygon, state.gridStepM, state.limits) === null)
 
-// Counts submissions, so that the answer to an abandoned one is dropped.
-let submission = 0
-// The key of the job that is running; becomes ``resultKey`` with its result.
-let pendingKey: string | null = null
+export const canCalculate = (state: MapState) =>
+  validRequest(state) && !isRunning(currentRun(state).jobState)
 
 export const useMapStore = create<MapState>((set, get) => {
-  /** Forget the job, and stop it on the server if it still runs. */
-  function abandonJob() {
-    submission++
-    const { taskId, jobState } = get()
-    if (taskId && jobState && !FINAL_STATES.has(jobState)) void cancelJob(taskId).catch(() => {})
-    set(NO_JOB)
+  const patch = (mode: SearchMode, changes: Partial<Run>) =>
+    set((state) => ({ runs: { ...state.runs, [mode]: { ...state.runs[mode], ...changes } } }))
+
+  const modeOf = (taskId: string) =>
+    (['point', 'area'] as const).find((mode) => get().runs[mode].taskId === taskId)
+
+  /** Stop the job of a mode on the server, if it still runs. */
+  function stopJob(mode: SearchMode) {
+    const { taskId, jobState } = get().runs[mode]
+    if (taskId && isRunning(jobState)) void cancelJob(taskId).catch(() => {})
   }
 
   return {
-    ...NO_JOB,
     observer: null,
     radiusKm: 10,
     azimuth: 270,
@@ -177,11 +198,9 @@ export const useMapStore = create<MapState>((set, get) => {
     dataset: null,
     limits: { max_area_points: 50_000, max_area_side_m: 40_000 },
 
-    result: null,
-    resultKey: null,
+    runs: { point: NEW_RUN, area: NEW_RUN },
     legendVisibility: { green: true, yellow: true, red: true, grey: true },
     terrainExaggeration: 1,
-    stash: {},
     highlight: null,
     focus: null,
     chartAzimuth: null,
@@ -199,14 +218,9 @@ export const useMapStore = create<MapState>((set, get) => {
       })),
 
     setSearchMode: (searchMode) => {
-      const { searchMode: previous, result, resultKey, stash } = get()
-      if (searchMode === previous) return
-      abandonJob()
+      if (searchMode === get().searchMode) return
       set({
         searchMode,
-        stash: { ...stash, [previous]: { result, resultKey } },
-        result: stash[searchMode]?.result ?? null,
-        resultKey: stash[searchMode]?.resultKey ?? null,
         draftVertices: [],
         notice: null,
         highlight: null,
@@ -289,86 +303,103 @@ export const useMapStore = create<MapState>((set, get) => {
     calculate: async () => {
       const state = get()
       const request = requestOf(state)
-      if (!request || !canCalculate(state)) return
-      const current = ++submission
-      pendingKey = JSON.stringify(request)
-      set({
-        ...NO_JOB, jobState: 'QUEUED', step: 'Sending…', result: null, resultKey: null,
-        highlight: null, chartAzimuth: null,
+      if (!request || !validRequest(state)) return
+      const mode = state.searchMode
+      stopJob(mode)
+      const current = state.runs[mode].submission + 1
+      const replaced = () => get().runs[mode].submission !== current
+      // The old result stays until the new one has arrived.
+      patch(mode, {
+        ...NO_JOB, jobState: 'QUEUED', step: 'Sending…',
+        pendingKey: JSON.stringify(request), submission: current,
       })
       try {
         const submitted =
-          state.searchMode === 'area'
+          mode === 'area'
             ? await startAreaSearch(request as AreaSearchRequest)
             : await startPointView(request as PointRequest)
-        if (current !== submission) {
+        if (replaced()) {
           await cancelJob(submitted.task_id).catch(() => {})
           return
         }
-        set({ taskId: submitted.task_id, warnings: submitted.warnings, step: 'Queued' })
+        patch(mode, { taskId: submitted.task_id, warnings: submitted.warnings, step: 'Queued' })
       } catch (error) {
-        if (current !== submission) return
-        set({ jobState: 'FAILURE', errorMessage: message(error) })
+        if (replaced()) return
+        patch(mode, { jobState: 'FAILURE', errorMessage: message(error) })
       }
     },
 
     cancel: async () => {
-      const { taskId } = get()
+      const mode = get().searchMode
+      const { taskId, submission } = get().runs[mode]
       if (!taskId) {
-        submission++ // still being sent: cancelled once the id arrives
-        set({ jobState: 'CANCELLED', step: 'Cancelled' })
+        // Still being sent: cancelled once the id arrives.
+        patch(mode, { submission: submission + 1, jobState: 'CANCELLED', step: 'Cancelled' })
         return
       }
       try {
         get().applyJob(await cancelJob(taskId))
       } catch (error) {
-        set({ errorMessage: `Could not cancel: ${message(error)}` })
+        patch(mode, { errorMessage: `Could not cancel: ${message(error)}` })
       }
     },
 
     applyJob: (record) => {
-      const { taskId, jobState } = get()
-      if (record.id !== taskId || (jobState && FINAL_STATES.has(jobState))) return
-      set({
+      const mode = modeOf(record.id)
+      if (!mode) return
+      const { jobState } = get().runs[mode]
+      if (jobState && FINAL_STATES.has(jobState)) return
+      patch(mode, {
         jobState: record.state,
         progress: record.progress,
         step: record.step,
         errorMessage: record.error,
       })
-      if (record.state === 'SUCCESS') void get().loadResult()
+      if (record.state === 'SUCCESS') void get().loadResult(mode)
     },
 
-    loseJob: (errorMessage) => set({ jobState: 'FAILURE', errorMessage }),
-    setConnected: (connected) => set({ connectionLost: !connected }),
+    loseJob: (taskId, errorMessage) => {
+      const mode = modeOf(taskId)
+      if (mode) patch(mode, { jobState: 'FAILURE', errorMessage })
+    },
 
-    loadResult: async () => {
-      const { taskId } = get()
+    setConnected: (taskId, connected) => {
+      const mode = modeOf(taskId)
+      if (mode) patch(mode, { connectionLost: !connected })
+    },
+
+    loadResult: async (mode = get().searchMode) => {
+      const { taskId, submission, pendingKey } = get().runs[mode]
       if (!taskId) return
-      const current = submission
-      set({ resultError: null })
+      const replaced = () => get().runs[mode].submission !== submission
+      patch(mode, { resultError: null })
       try {
         const result = await fetchResult(taskId)
-        if (current !== submission) return
-        set({ result, resultKey: pendingKey })
+        if (replaced()) return
+        patch(mode, { result, resultKey: pendingKey, pendingKey: null })
+        // These point into the result that was just replaced.
+        if (mode === get().searchMode) set({ highlight: null, chartAzimuth: null })
       } catch (error) {
-        if (current !== submission) return
-        set({ resultError: message(error) })
+        if (replaced()) return
+        patch(mode, { resultError: message(error) })
       }
     },
 
     // Hides the finished job; its result stays on the map.
-    dismissJob: () => set(NO_JOB),
+    dismissJob: () => patch(get().searchMode, NO_JOB),
 
     reset: () => {
-      abandonJob()
+      const emptied = (mode: SearchMode): Run => {
+        stopJob(mode)
+        // The count goes on, so that late answers are still recognised.
+        return { ...NEW_RUN, submission: get().runs[mode].submission + 1 }
+      }
       set({
         observer: null,
         searchPolygon: null,
         draftVertices: [],
         estimatedPointCount: 0,
-        result: null,
-        resultKey: null,
-        stash: {},
+        runs: { point: emptied('point'), area: emptied('area') },
         highlight: null,
         chartAzimuth: null,
         notice: null,

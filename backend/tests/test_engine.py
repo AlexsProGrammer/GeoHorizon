@@ -10,7 +10,7 @@ import pytest
 import rasterio
 from pyproj import Transformer
 from rasterio.transform import Affine, from_origin
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 
 from app.engine import area_search, terrain_model
 from app.engine.area_search import SearchCancelled, score_points
@@ -178,3 +178,11 @@ def test_build_terrain_model_fills_the_horizon_from_far_data(tmp_path, monkeypat
 def test_import_rejects_grids_the_kernels_cannot_read(transform):
     with pytest.raises(ValueError):
         _check_grid(transform)
+
+
+def test_sample_grid_points_inside_polygon():
+    polygon = Polygon([(0, 0), (100, 0), (100, 100), (0, 100)])
+    points = area_search.sample_grid_points(polygon, 25.0)
+    # Only strictly interior positions (25/50/75 on both axes) are kept.
+    assert len(points) == 9
+    assert all(polygon.contains(Point(p)) for p in points)

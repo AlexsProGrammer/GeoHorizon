@@ -19,7 +19,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from sqlalchemy import create_engine, text
 
-from app.engine.geo import meridian_convergence, rowcol
+from app.engine.horizon import convergences
 from app.worker import raster_import, vector_import
 from app.worker.osm_heights import obstacle_height, parse_height
 
@@ -57,14 +57,8 @@ def test_obstacle_height_precedence():
     assert obstacle_height("forest") is None
 
 
-def test_rowcol_uses_the_containing_cell():
-    transform = from_origin(0, 100, 10, 10)
-    assert rowcol(transform, 9.9, 90.1) == (0, 0)
-    assert rowcol(transform, -0.1, 100.1) == (-1, -1)
-
-
 def test_meridian_convergence_east_of_the_central_meridian():
-    assert meridian_convergence("EPSG:25832", 12.65, 47.84) == pytest.approx(2.71, abs=0.05)
+    assert convergences(CRS.from_epsg(25832), 12.65, 47.84) == pytest.approx(2.71, abs=0.05)
 
 
 def _frame(geometries, **columns):

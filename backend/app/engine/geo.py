@@ -1,10 +1,8 @@
-"""Shared CRS and raster-index helpers."""
+"""Shared CRS helpers and dataset errors."""
 
 from __future__ import annotations
 
-import math
-
-from pyproj import CRS, Proj
+from pyproj import CRS
 
 # The bundled Bavarian DEM is ETRS89 / UTM zone 32N. Only used for files that
 # were processed before the import started to require a CRS.
@@ -27,17 +25,3 @@ def resolve_crs(crs) -> CRS:
         except Exception:
             pass
     return CRS.from_epsg(FALLBACK_CRS_EPSG)
-
-
-def rowcol(transform, x: float, y: float) -> tuple[int, int]:
-    """(row, col) of the cell that contains the point. May lie outside the grid."""
-    col, row = ~transform * (x, y)
-    return math.floor(row), math.floor(col)
-
-
-def meridian_convergence(crs, lng: float, lat: float) -> float:
-    """Angle in degrees between grid north and true north.
-
-    ``grid azimuth = true azimuth - meridian_convergence``.
-    """
-    return float(Proj(resolve_crs(crs)).get_factors(lng, lat).meridian_convergence)

@@ -1,215 +1,132 @@
-"""Area-search performance benchmark.
+"""Speed and memory of an area search on a synthetic landscape.
 
-Times a multi-point area search end-to-end through both viewshed engines and
-reports the speedup of the in-memory NumPy engine over the legacy
-WhiteboxTools engine (the "before / after" comparison from the performance
-plan). A small synthetic COG is generated on the fly so no external data,
-database or Celery is required.
+Run from the backend directory; no data, database or Celery is needed::
 
-Usage (run from the backend directory)::
+    python -m app.benchmark            # report points per second and peak memory
+    python -m app.benchmark --check    # also fail on a large slowdown
 
-    python -m app.benchmark                       # 1 km² area @ 100 m step
-    python -m app.benchmark --grid-step 50        # finer grid (more points)
-    python -m app.benchmark --area-km 0.5
-    python -m app.benchmark --engine numpy        # time only one engine
-    python -m app.benchmark --assert-threshold 4  # exit 1 if speedup < 4x
-
-The reference configuration from the plan is a 1 km² search area at a 50 m
-grid step (~400 points); pass ``--grid-step 50`` for exactly that.
+The terrain is a 4,000 x 4,000 grid of hills and forest at 5 m, surrounded by a
+coarse grid that reaches the full check distance.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-import tempfile
+import resource
+import sys
 import time
-from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
-import rasterio
-from pyproj import Transformer
-from rasterio.crs import CRS
-from rasterio.transform import from_origin
+from pyproj import CRS
 
-import app.engine.legacy_area_search as area_search
-from app.engine.legacy_area_search import run_area_search
+from app.core.settings import VIEWSHED_THREADS
+from app.engine.area_search import score_points
+from app.engine.horizon import warm_up
+from app.engine.terrain_model import FAR_CELL_M, Grid, TerrainModel
 
-CRS_25832 = CRS.from_epsg(25832)
-PIXEL_SIZE = 10.0
+# Points per second with 4 threads on the development machine. CI machines are
+# slower and vary, so only a drop below 1/MAX_SLOWDOWN of this fails. After an
+# intended change of speed, run the benchmark and update the value.
+BASELINE_POINTS_PER_S = 500.0
+MAX_SLOWDOWN = 3.0
+
+SIZE = 4000
+CELL_M = 5.0
+HORIZON_KM = 100.0
+TREE_HEIGHT_M = 30.0
+# South-west corner of the near grid, in UTM 32N.
+WEST, SOUTH = 750_000.0, 5_290_000.0
+
+PARAMS = {
+    "azimuth": 270.0, "fov": 40.0, "target_altitude_deg": 2.0, "horizon_km": HORIZON_KM,
+    "radius_km": 10.0, "observer_height": 1.8,
+}
 
 
-def _make_cog(path: Path, size: int = 200) -> None:
-    """Write a small synthetic DEM (ramp + hills) to ``path``."""
-    rows = np.arange(size, dtype=np.float64)
-    cols = np.arange(size, dtype=np.float64)
-    grid = rows[:, None] + cols[None, :]
-    arr = (
+def _hills(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Height in metres at offsets (x, y) from the near grid's south-west corner."""
+    return (
         600.0
-        + grid * 0.8
-        + np.sin(cols[None, :] / 6.0) * 12.0
-        + np.sin(rows[:, None] / 4.0) * 18.0
+        + 40.0 * np.sin(x / 700.0) * np.cos(y / 900.0)
+        + 15.0 * np.sin((x + y) / 230.0)
+        + 150.0 * np.sin(x / 9000.0) * np.sin(y / 7000.0)
     ).astype(np.float32)
-    with rasterio.open(
-        str(path),
-        "w",
-        driver="GTiff",
-        height=size,
-        width=size,
-        count=1,
-        dtype="float32",
-        crs=CRS_25832,
-        transform=from_origin(500000, 5500200, PIXEL_SIZE, PIXEL_SIZE),
-    ) as dst:
-        dst.write(arr, 1)
 
 
-def _search_polygon_wgs84(area_km: float):
-    """A WGS84 square of ``area_km`` x ``area_km`` centred mid-COG."""
-    side = area_km * 1000.0
-    centre_x, centre_y = 501000.0, 5499300.0
-    minx, miny = centre_x - side / 2, centre_y - side / 2
-    maxx, maxy = centre_x + side / 2, centre_y + side / 2
-
-    t = Transformer.from_crs(CRS_25832, "EPSG:4326", always_xy=True)
-    (minlng, minlat) = t.transform(minx, miny)
-    (maxlng, maxlat) = t.transform(maxx, maxy)
-    return {
-        "type": "Polygon",
-        "coordinates": [
-            [
-                [minlng, minlat],
-                [maxlng, minlat],
-                [maxlng, maxlat],
-                [minlng, maxlat],
-                [minlng, minlat],
-            ]
-        ],
-    }
+def _grid(west: float, north: float, cells: int, cell: float) -> Grid:
+    offsets = (np.arange(cells, dtype=np.float32) + 0.5) * cell
+    x = west - WEST + offsets
+    y = north - SOUTH - offsets
+    return Grid(data=_hills(x[None, :], y[:, None]), x0=west, y0=north, cell=cell)
 
 
-def _patch_obstacles() -> None:
-    """Point ``area_search.fetch_obstacles`` at empty frames for the run."""
-    empty = gpd.GeoDataFrame(geometry=[])
-    area_search.fetch_obstacles = lambda *a, **k: (empty, empty)
+def build_model() -> TerrainModel:
+    side = SIZE * CELL_M
+    terrain = _grid(WEST, SOUTH + side, SIZE, CELL_M)
 
-
-def _time_engine(
-    cog_path: str, engine: str, area_km: float, grid_step: float, radius_km: float
-) -> tuple[float, dict]:
-    t0 = time.perf_counter()
-    fc = run_area_search(
-        db_session=None,
-        cog_path=cog_path,
-        search_area_geojson=_search_polygon_wgs84(area_km),
-        radius_km=radius_km,
-        azimuth=270.0,
-        fov=360.0,
-        grid_step_m=grid_step,
-        engine=engine,
+    # Forest patches of 250 m covering about a quarter of the ground.
+    rng = np.random.default_rng(1)
+    patch = 50
+    forest = np.kron(rng.random((SIZE // patch,) * 2) < 0.25, np.ones((patch, patch), bool))
+    surface = Grid(
+        data=terrain.data + np.where(forest, TREE_HEIGHT_M, 0.0),
+        x0=terrain.x0, y0=terrain.y0, cell=CELL_M,
     )
-    elapsed = time.perf_counter() - t0
-    return elapsed, fc
+
+    margin = HORIZON_KM * 1000.0
+    far_cells = int((side + 2 * margin) / FAR_CELL_M)
+    far = _grid(WEST - margin, SOUTH + side + margin, far_cells, FAR_CELL_M)
+
+    return TerrainModel(
+        terrain=terrain,
+        surface=surface,
+        building_mask=np.zeros(terrain.data.shape, dtype=bool),
+        far=far,
+        crs=CRS.from_epsg(25832),
+        warnings=[],
+    )
+
+
+def observer_positions(count: int) -> list[tuple]:
+    """Reproducible positions in the central 8 x 8 km."""
+    centre = SIZE * CELL_M / 2.0
+    offsets = np.random.default_rng(2).uniform(centre - 4000.0, centre + 4000.0, (count, 2))
+    return [(WEST + x, SOUTH + y) for x, y in offsets.tolist()]
+
+
+def peak_memory_mb() -> float:
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak / (1024.0 * 1024.0 if sys.platform == "darwin" else 1024.0)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--grid-step", type=float, default=100.0, help="grid spacing in metres")
-    parser.add_argument("--area-km", type=float, default=1.0, help="search area side in km")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--points", type=int, default=2000)
+    parser.add_argument("--threads", type=int, default=VIEWSHED_THREADS)
     parser.add_argument(
-        "--radius-km",
-        type=float,
-        default=0.1,
-        help="view radius in km; drives the per-observer window size",
+        "--check", action="store_true",
+        help=f"fail if more than {MAX_SLOWDOWN:g}x slower than the stored value",
     )
-    parser.add_argument(
-        "--cog-size",
-        type=int,
-        default=200,
-        help=f"synthetic DEM side in pixels ({PIXEL_SIZE:g} m each)",
-    )
-    parser.add_argument(
-        "--engine",
-        choices=("both", "numpy", "whitebox"),
-        default="both",
-        help="which engine(s) to time (default: both)",
-    )
-    parser.add_argument(
-        "--assert-threshold",
-        type=float,
-        default=None,
-        help="exit non-zero unless the numpy/whitebox speedup is >= this many x",
-    )
-    parser.add_argument("--json", action="store_true", help="emit results as JSON")
     args = parser.parse_args(argv)
 
-    original_fetch = area_search.fetch_obstacles
-    _patch_obstacles()
-    tmpdir = tempfile.mkdtemp(prefix="benchmark_")
-    try:
-        cog = Path(tmpdir) / "benchmark_cog.tif"
-        _make_cog(cog, size=args.cog_size)
+    warm_up()  # compiling is not part of the measurement
+    model = build_model()
+    positions = observer_positions(args.points)
 
-        results: dict[str, float] = {}
-        count = 0
+    start = time.perf_counter()
+    score_points(model, positions, PARAMS, threads=args.threads)
+    elapsed = time.perf_counter() - start
+    rate = args.points / elapsed
 
-        if args.engine in ("whitebox", "both"):
-            t_whitebox, fc = _time_engine(
-                str(cog), "whitebox", args.area_km, args.grid_step, args.radius_km
-            )
-            results["whitebox"] = round(t_whitebox, 3)
-            count = int(fc.get("meta", {}).get("count", 0))
+    print(f"Points      : {args.points}, {PARAMS['fov']:g}° view, {args.threads} threads")
+    print(f"Time        : {elapsed:.2f} s")
+    print(f"Speed       : {rate:.0f} points/s (stored: {BASELINE_POINTS_PER_S:.0f})")
+    print(f"Peak memory : {peak_memory_mb():.0f} MB")
 
-        if args.engine in ("numpy", "both"):
-            t_numpy, fc = _time_engine(
-                str(cog), "numpy", args.area_km, args.grid_step, args.radius_km
-            )
-            results["numpy"] = round(t_numpy, 3)
-            count = int(fc.get("meta", {}).get("count", 0))
-
-        speedup = None
-        if "whitebox" in results and "numpy" in results and results["numpy"] > 0:
-            speedup = round(results["whitebox"] / results["numpy"], 2)
-            results["speedup_x"] = speedup
-
-        summary = {
-            "area_km": args.area_km,
-            "grid_step_m": args.grid_step,
-            "radius_km": args.radius_km,
-            "points": count,
-            "elapsed_s": results,
-        }
-
-        if args.json:
-            print(json.dumps(summary, indent=2))
-        else:
-            print(f"Search area : {args.area_km:.2f} km x {args.area_km:.2f} km")
-            print(f"Grid step   : {args.grid_step:g} m  ({count} points)")
-            print(f"View radius : {args.radius_km:g} km")
-            if "whitebox" in results:
-                print(f"Whitebox    : {results['whitebox']:.3f} s")
-            if "numpy" in results:
-                print(f"NumPy       : {results['numpy']:.3f} s")
-            if speedup is not None:
-                print(f"Speedup     : {speedup:.2f}x")
-
-        if args.assert_threshold is not None:
-            if speedup is None:
-                print("ERROR: cannot assert a speedup when only one engine was timed")
-                return 1
-            if speedup < args.assert_threshold:
-                print(
-                    f"FAIL: speedup {speedup:.2f}x < required {args.assert_threshold:.1f}x"
-                )
-                return 1
-            print(f"PASS: speedup {speedup:.2f}x >= {args.assert_threshold:.1f}x")
-        return 0
-    finally:
-        area_search.fetch_obstacles = original_fetch
-        import shutil
-
-        shutil.rmtree(tmpdir, ignore_errors=True)
+    if args.check and rate < BASELINE_POINTS_PER_S / MAX_SLOWDOWN:
+        print(f"FAIL: more than {MAX_SLOWDOWN:g}x slower than the stored value")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

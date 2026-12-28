@@ -7,14 +7,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pyproj import Transformer
-from shapely.geometry import LineString, Point, Polygon, box
-from sqlalchemy import text
+from shapely.geometry import LineString, Polygon, box
 from sqlalchemy.orm import sessionmaker
 
 from app.api import ingest, viewshed
 from app.core import jobs, settings
 from app.engine import access
-from app.engine.area_search import score_points
 from app.engine.dsm_builder import forest_mask
 from app.engine.ranking import best_spots
 from app.engine.scoring import largest_blocked_deg

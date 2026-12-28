@@ -1,0 +1,156 @@
+# Production setup for a trusted home network. There is no login.
+#
+#   docker compose --env-file .env -f docker/docker-compose.prod.yml up --build -d
+#
+# It uses the same ./data folder as the development setup. Stop that one first
+# (`docker compose ... -f docker/docker-compose.yml down`).
+name: geohorizon-prod
+
+x-backend: &backend
+  image: geohorizon-backend:prod
+  build:
+    context: ..
+    dockerfile: docker/backend.Dockerfile
+    target: prod
+  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  volumes:
+    - ${GEOHORIZON_DATA:-../data}:/data
+  networks:
+    - horizon-net
+  restart: unless-stopped
+
+x-backend-env: &backend-env
+  DATABASE_URL: ${DATABASE_URL}
+  REDIS_URL: ${REDIS_URL}
+  CELERY_BROKER_URL: ${CELERY_BROKER_URL}
+  CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
+  MAX_AREA_POINTS: ${MAX_AREA_POINTS:-50000}
+
+services:
+  # Stops the start when the database password was never changed.
+  preflight:
+    image: redis:7-alpine
+    user: redis
+    network_mode: none
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_URL: ${DATABASE_URL}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        case "$$POSTGRES_PASSWORD|$$DATABASE_URL" in
+          "|"*|*change_me_in_production*)
+            echo "Refusing to start: set your own POSTGRES_PASSWORD in .env (see README, Production)." >&2
+            exit 1 ;;
+        esac
+    restart: "no"
+
+  db:
+    image: postgis/postgis:15-3.4
+    # The same name as in development, so that two database servers can never
+    # work on the same files at once.
+    container_name: geohorizon-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - ${GEOHORIZON_DATA:-../data}/postgres_data/data:/var/lib/postgresql/data
+    networks:
+      - horizon-net
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      # Over TCP, which only answers once a new database is fully set up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    user: redis
+    command: redis-server --maxmemory-policy noeviction --maxmemory 256mb
+    # Job records, so that recent results can still be opened after `down`.
+    volumes:
+      - redis-data:/data
+    networks:
+      - horizon-net
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    environment: *backend-env
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
+      RESULT_MAX_AGE_DAYS: ${RESULT_MAX_AGE_DAYS:-7}
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    mem_limit: ${WORKER_MEMORY_LIMIT:-8g}
+    depends_on:
+      # The API creates and migrates the tables.
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+
+  frontend:
+    image: geohorizon-frontend:prod
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+      target: prod
+    ports:
+      - "${FRONTEND_PORT:-3002}:8080"
+    networks:
+      - horizon-net
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+networks:
+  horizon-net:
+    driver: bridge
+
+volumes:
+  redis-data:

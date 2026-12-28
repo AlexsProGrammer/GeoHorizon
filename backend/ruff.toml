@@ -1,0 +1,12 @@
+target-version = "py312"
+
+[lint]
+# Errors and unused or undefined names. Listed here so that a new ruff release
+# does not add rules by itself.
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Short statements share a line in the ray kernels.
+"app/engine/horizon.py" = ["E702"]
+# Fixtures imported from other test modules look like redefinitions.
+"tests/test_viewpoint.py" = ["F811"]

@@ -13,15 +13,13 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
-from pyproj import Transformer
 from rasterio import features
 from rasterio.windows import Window, from_bounds
 from rasterio.windows import transform as window_transform
 
-from app.engine.geo import OutsideDatasetError, resolve_crs
+from app.engine.geo import OutsideDatasetError
 
 __all__ = [
-    "get_bounding_box",
     "crop_dem_window",
     "fetch_obstacles",
     "build_dsm",
@@ -32,19 +30,6 @@ FOREST_DEFAULT_HEIGHT = 30.0
 BUILDING_DEFAULT_HEIGHT = 15.0
 # Narrow shapes: they would mostly miss every cell centre without all_touched.
 THIN_KINDS = ("tree", "tree_row", "hedge")
-
-
-def get_bounding_box(lat: float, lng: float, radius_km: float, src_crs) -> tuple:
-    """Return a square (minx, miny, maxx, maxy) bounding box of 2*radius side.
-
-    The observer coordinate is given in WGS84 (EPSG:4326) and is transformed
-    into the DEM's native projected CRS before deriving the box. If ``src_crs``
-    is missing/empty the configured fallback (EPSG:25832) is used.
-    """
-    transformer = Transformer.from_crs("EPSG:4326", resolve_crs(src_crs), always_xy=True)
-    x, y = transformer.transform(lng, lat)
-    half = radius_km * 1000.0
-    return (x - half, y - half, x + half, y + half)
 
 
 def crop_dem_window(cog_path: str, bbox: tuple) -> tuple[np.ndarray, Any, Any]:

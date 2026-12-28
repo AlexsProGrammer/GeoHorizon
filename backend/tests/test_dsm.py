@@ -14,7 +14,6 @@ from app.engine.geo import OutsideDatasetError
 from app.engine.dsm_builder import (
     build_dsm,
     crop_dem_window,
-    get_bounding_box,
     FOREST_DEFAULT_HEIGHT,
     BUILDING_DEFAULT_HEIGHT,
 )
@@ -33,24 +32,6 @@ def transform():
 def flat_dem(transform):
     # 100x100 flat DEM @ 0m elevation
     return np.zeros((100, 100), dtype=np.float32)
-
-
-def test_get_bounding_box_centers_on_observer():
-    # Observer at the CRS origin (EPSG:25832)
-    x0, y0 = 500000.0, 5500000.0
-    from pyproj import Transformer
-
-    transformer = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
-    lng, lat = transformer.transform(x0, y0)
-
-    bbox = get_bounding_box(lat, lng, radius_km=1.0, src_crs=TEST_CRS)
-    cx = (bbox[0] + bbox[2]) / 2
-    cy = (bbox[1] + bbox[3]) / 2
-    assert abs(cx - x0) < 0.1
-    assert abs(cy - y0) < 0.1
-    # 2km side length in meters
-    assert abs((bbox[2] - bbox[0]) - 2000.0) < 1.0
-    assert abs((bbox[3] - bbox[1]) - 2000.0) < 1.0
 
 
 def test_crop_dem_window_reads_subset(tmp_path):

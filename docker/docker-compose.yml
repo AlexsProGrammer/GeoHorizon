@@ -36,6 +36,7 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
+      target: dev
     container_name: geohorizon-api
     ports:
       - "127.0.0.1:8000:8000"
@@ -47,6 +48,7 @@ services:
       REDIS_URL: ${REDIS_URL}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
+      MAX_AREA_POINTS: ${MAX_AREA_POINTS:-50000}
     networks:
       - horizon-net
     depends_on:
@@ -61,6 +63,7 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
+      target: dev
     container_name: geohorizon-worker
     volumes:
       - ../data:/data
@@ -71,6 +74,8 @@ services:
       CELERY_BROKER_URL: ${CELERY_BROKER_URL}
       CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND}
       VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
+      MAX_AREA_POINTS: ${MAX_AREA_POINTS:-50000}
+      RESULT_MAX_AGE_DAYS: ${RESULT_MAX_AGE_DAYS:-7}
     networks:
       - horizon-net
     depends_on:
@@ -85,6 +90,7 @@ services:
     build:
       context: ..
       dockerfile: docker/frontend.Dockerfile
+      target: dev
     container_name: geohorizon-frontend
     ports:
       - "3002:3000"

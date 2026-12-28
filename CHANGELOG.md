@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.4.1] - Unreleased
+Cleanup, documentation and deployment (audit plan 07).
+
+**Upgrading:**
+- Rebuild the images:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. Pass `--env-file .env`
+  from now on; a fresh clone does not start without it.
+- `data/processed/horizon_cache/` is no longer used and can be deleted by hand.
+- Before using the new production setup, change the database password and the owner of the data
+  folders (README, "Switching from the development setup").
+
+### Added
+- Production setup `docker/docker-compose.prod.yml`: the built frontend behind nginx, only port 3002
+  published, no root, health checks, a memory limit for the worker, and no start with the example
+  database password.
+- A benchmark of the current engine (`python -m app.benchmark`): positions per second and peak
+  memory on a synthetic landscape. CI fails if it gets more than 3× slower.
+- `backend/requirements-dev.txt` with the test and lint tools, and `ruff` checks.
+- `docs/field-check.md` to compare the app with real places.
+
+### Changed
+- All Python packages are pinned to exact versions, including the dependencies of dependencies. A
+  fresh build had started to fail: the new `kombu` 5.7 does not work with `redis` 5.
+- CI runs backend, database, frontend (including the build) and benchmark as separate jobs.
+- The frontend image uses `npm ci`; npm is the only package manager.
+- The README is rewritten: how the score works, limits, data guide, troubleshooting and the
+  production setup. It no longer lists `.xyz` as an import format or `/api` paths on port 8000.
+
+### Fixed
+- `MAX_AREA_POINTS` and `RESULT_MAX_AGE_DAYS` set in `.env` now reach the containers.
+
+### Removed
+- The old engine (NumPy sweep, WhiteboxTools, cone filter, horizon profiler, pipeline, overlay) and
+  its tests, the `whitebox` and `aiofiles` packages, and the pnpm files.
+- The environment variables `VIEWSHED_ENGINE`, `VIEWSHED_KERNEL`, `HORIZON_SCORING` and
+  `HORIZON_PASS_THRESHOLD`.
+
 ## [0.4.0] - Unreleased
 Viewpoint features (audit plan 06): from an area search to "where should I go, and what will I see
 there?".

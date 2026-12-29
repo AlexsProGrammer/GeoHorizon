@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.8.0 · [Changelog](./CHANGELOG.md)
+Version 0.9.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -13,8 +13,9 @@ services and has no telemetry.
 
 ## What you can do
 
-- **One place:** stand on one position and see what blocks which direction: a chart of the skyline and
-  coloured dots on the map.
+- **One place:** stand on one position and get an answer in words: which directions are free, what is
+  the highest obstacle and how far away it is. The map shades the ground you can see, and a 360°
+  skyline chart shows what blocks; drag in it to turn the view, widen it or change the free height.
 - **Find places:** draw a polygon and get a heatmap of the positions in it, with up to 10 best spots.
   Then turn the view, change its width or the free height, and the map and the list follow at once,
   without calculating. Click any position to see why it is good or bad, find its widest open
@@ -77,7 +78,8 @@ If these two have different colours, there is no score.
 - Buildings and vegetation more than 15 km away are ignored; only the terrain counts there.
 - Access rights are not checked: a good spot may be private land.
 - An area search is limited to 40 × 40 km and 50,000 positions.
-- A point view draws at most 50,000 dots; a finer spacing is widened.
+- The shaded ground of a point is an image of at most 1024 × 1024 pixels: about 100 m per pixel at a
+  radius of 50 km.
 - Area searches use one ray every 2°; only the listed best spots are calculated every 0.5°, for the
   view you searched with. Views narrower than 20° are therefore rough: check the spot.
 
@@ -358,7 +360,8 @@ rejected with 422:
 }
 ```
 
-A point adds `lat`, `lng` and `display_spacing_m`. An area adds `search_area` (GeoJSON polygon,
+A point adds `lat` and `lng`, and optionally `include_dots` (default `false`) with
+`display_spacing_m`. An area adds `search_area` (GeoJSON polygon,
 WGS84) and `grid_step_m`, and optionally `skip_buildings_water` (default `true`),
 `skip_dense_forest` (default `false`) and `max_path_distance_m` (default `null`, at most 1000).
 
@@ -376,12 +379,18 @@ and no data was imported or deleted since, the `task_id` of that finished job is
 
 A queued job also has `worker_available`; it is `false` when no worker is running to start it.
 
-A point result has the type `PointView` (summary, horizon per azimuth, map dots). An area result is
+A point result has the type `PointView`. `horizon` has one entry every 0.5° around the full circle
+(angle, blocker distance, checked distance, status, `kind` as in the table below, `farthest_km`,
+`visible_km2`, and `assumed` when the obstacle has a default height). `summary` rates the requested
+direction, `relief_m` is the ground above the average within 1 km, and `samples` holds map dots only
+with `include_dots`. The visible ground is `GET /viewshed/result/{task_id}/layers/ground`, a palette
+PNG placed by `meta.ground.corners`: transparent outside the radius, then visible, treetop or roof,
+barely visible, hidden and no data. An area result is
 a GeoJSON `FeatureCollection` of scored positions (with `score_min`, `score_max`, `visible_km2` and
 their grid `cell`; `meta.grid` describes the grid, which is fixed to multiples of the grid step); `best` and `best_view` hold the indices of up to
 10 positions with the most open sky and the farthest view, at least `max(3 × grid step, 200 m)`
-apart, and `meta.skipped` counts the positions left out per reason. A point result gives the dot
-spacing used in `meta.display_spacing_m`. Listed spots of an area also have `score_range`, the
+apart, and `meta.skipped` counts the positions left out per reason. With `include_dots`, `meta.display_spacing_m`
+is the dot spacing used. Listed spots of an area also have `score_range`, the
 lowest and highest score with trees of unknown height 5 m lower and higher. Results are kept in
 `data/results/` for 7 days.
 

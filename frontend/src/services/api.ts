@@ -1,4 +1,4 @@
-import type { Feature, FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson'
+import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson'
 
 export interface DatasetInfo {
   filename: string
@@ -31,7 +31,6 @@ interface ViewRequest {
 export interface PointRequest extends ViewRequest {
   lat: number
   lng: number
-  display_spacing_m: number
 }
 
 export interface AreaSearchRequest extends ViewRequest {
@@ -64,15 +63,14 @@ export interface ViewSummary {
   path_distance_m?: number | null
   ground_m: number | null
   eye_m: number | null
+  visible_km2?: number
   /** Area results only. */
   cell?: number // row * columns + column of the grid, row 0 in the north
   score_min?: number // unknown directions counted as blocked
   score_max?: number // and as open
-  visible_km2?: number
 }
 
 export type AzimuthStatus = 'open' | 'tight' | 'blocked' | 'unknown'
-export type DotState = 'clear' | 'grazing' | 'blocked'
 
 export interface HorizonEntry {
   azimuth: number
@@ -80,12 +78,10 @@ export interface HorizonEntry {
   blocker_km: number
   checked_km: number
   status: AzimuthStatus
-}
-
-export interface DotProperties {
-  state: DotState
-  azimuth: number
-  distance_m: number
+  kind: number // what the highest point is, as in the ``kind`` layer
+  farthest_km: number // farthest visible ground within the radius
+  visible_km2: number // visible ground of this half degree
+  assumed?: boolean // the obstacle has the default height
 }
 
 export interface AreaResult extends FeatureCollection<Point, ViewSummary> {
@@ -110,19 +106,28 @@ export interface AreaGrid {
   corners: [number, number][]
 }
 
+/** Where the image of the visible ground lies. */
+export interface GroundMeta {
+  /** North-west, north-east, south-east, south-west. */
+  corners: [number, number][]
+  metres_per_pixel: number
+}
+
 export interface PointView {
   type: 'PointView'
   observer: [number, number]
   ground_m: number
   eye_m: number
+  relief_m: number // ground above the average within 1 km
   summary: ViewSummary
   horizon: HorizonEntry[]
-  samples: FeatureCollection<Point, DotProperties> & { features: Feature<Point, DotProperties>[] }
+  samples: FeatureCollection<Point> // empty unless a request asks for dots
   meta: {
     settings: PointRequest
     count: number
     display_spacing_m: number // widened when there would be too many dots
     warnings: Warning[]
+    ground: GroundMeta
   }
 }
 

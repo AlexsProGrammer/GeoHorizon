@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.9.0] - Unreleased
+One place: answer, skyline, visible ground (audit 2 plan 08).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. Nothing has to be
+  imported or prepared again.
+- A point result from before the upgrade has to be calculated again.
+- API: a point result no longer contains dots. Send `"include_dots": true` to get them.
+
+### Added
+- A point result starts with the answer in words: a verdict, which directions are free or blocked,
+  the highest obstacle with its distance and kind, and whether its height is only assumed. Below it:
+  visible ground, farthest visible point (marked on the map), widest open section, checked distance
+  and height above the surroundings.
+- The visible ground is shaded on the map instead of drawn as dots: visible, barely visible, hidden,
+  no data, and a hatched green where you only see treetops or roofs. The tooltip names what is under
+  the pointer. What is outside the view is dimmed.
+- The skyline chart shows all directions with the view as a window: drag it to turn, its edges to
+  change the width, the line to change “Free above”. Terrain, forest and buildings have their own
+  colours, and a strip shows how far each direction was checked.
+- In the chart, the arrow keys move along the horizon, a click keeps a direction, “Zoom to the cone”
+  enlarges the view and “Copy picture” copies or saves the chart. The obstacle of the picked
+  direction is marked on the map.
+- API: `include_dots`; `kind`, `farthest_km`, `visible_km2` and `assumed` per direction; `relief_m`;
+  `meta.ground` and `GET /viewshed/result/{id}/layers/ground` (PNG).
+
+### Changed
+- A point result has all directions, whatever the view. Direction, width and “Free above” apply at
+  once, without calculating, and no longer mark it as outdated.
+- GPX, GeoJSON and the field check row of a point describe the view as it is shown.
+- “Dot spacing” is gone. A large radius now makes a small result: under 2 MB at 50 km.
+
+### Fixed
+- A square heatmap whose side is a power of two (such as 64 × 64 positions) would be drawn black.
+
 ## [0.8.0] - Unreleased
 Live heatmap and connected workflow (audit 2 plan 07).
 

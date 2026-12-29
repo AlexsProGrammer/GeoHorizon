@@ -34,6 +34,7 @@ class _ViewRequest(BaseModel):
 class PointRequest(_ViewRequest):
     lat: Annotated[float, Field(ge=-90, le=90)]
     lng: Annotated[float, Field(ge=-180, le=180)]
+    include_dots: bool = False  # visible ground as dots, too large for the app itself
     display_spacing_m: Annotated[float, Field(ge=5, le=1000)] = 25.0
 
 

@@ -1,6 +1,7 @@
-/** The lines of the tooltip for a result dot or arc. */
+/** The lines of the tooltip for a result position or arc. */
 
-import type { DotProperties, HorizonEntry, ViewSummary } from './api'
+import { KIND_NAMES } from './answer'
+import type { HorizonEntry, ViewSummary } from './api'
 
 const degrees = (value: number | null | undefined) =>
   typeof value === 'number' ? `${value.toFixed(1)}°` : '–'
@@ -27,16 +28,6 @@ export function areaDotLines(p: Partial<ViewSummary>): string[] {
   ]
 }
 
-const DOT_LABELS = { clear: 'Visible', grazing: 'Barely visible', blocked: 'Hidden' }
-
-export function pointDotLines(p: DotProperties): string[] {
-  return [
-    DOT_LABELS[p.state],
-    `Distance: ${metres(p.distance_m)}`,
-    `Direction: ${bearing(p.azimuth)}`,
-  ]
-}
-
 const ARC_LABELS = {
   open: 'Open',
   tight: 'Tight: just below “Free above”',
@@ -50,7 +41,7 @@ export function arcLines(entry: HorizonEntry): string[] {
     `Horizon: ${degrees(entry.angle_deg)}`,
     entry.angle_deg === null
       ? 'No elevation data'
-      : `Highest point at ${entry.blocker_km.toFixed(2)} km`,
+      : `Highest point at ${entry.blocker_km.toFixed(2)} km (${KIND_NAMES[entry.kind]})`,
     ARC_LABELS[entry.status],
   ]
 }

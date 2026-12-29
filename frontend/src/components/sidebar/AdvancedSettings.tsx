@@ -9,7 +9,7 @@ export default function AdvancedSettings() {
   const s = useMapStore(
     useShallow((s) => ({
       searchMode: s.searchMode, horizonKm: s.horizonKm, radiusKm: s.radiusKm,
-      gridStepM: s.gridStepM, displaySpacingM: s.displaySpacingM,
+      gridStepM: s.gridStepM,
       skipBuildingsWater: s.skipBuildingsWater, skipDenseForest: s.skipDenseForest,
       maxPathDistanceM: s.maxPathDistanceM, treeHeight: s.treeHeight,
       buildingHeight: s.buildingHeight, observerHeight: s.observerHeight,
@@ -45,10 +45,8 @@ export default function AdvancedSettings() {
         {slider('horizonKm', 'How far to look for mountains', 'km')}
         {slider('radiusKm', 'How far to show the ground', 'km', area
           ? 'Range for the view distance of each position.'
-          : 'How far the dots show which ground you can see.')}
-        {area
-          ? slider('gridStepM', 'Distance between positions', 'm')
-          : slider('displaySpacingM', 'Dot spacing (display only)', 'm')}
+          : 'How far the map shows which ground you can see.')}
+        {area && slider('gridStepM', 'Distance between positions', 'm')}
         {area && (
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-sm font-semibold text-zinc-700">Reachable places</legend>

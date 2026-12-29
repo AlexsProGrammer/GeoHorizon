@@ -28,7 +28,7 @@ from app.engine.skyline import LAYERS
 from app.engine.terrain_tiles import render_terrain_tile
 from app.models.gis import Dataset, data_versions
 from app.worker import celery_app
-from app.worker.viewshed_tasks import run_area_search, run_point_view
+from app.worker.viewshed_tasks import GROUND_LAYER, run_area_search, run_point_view
 
 log = logging.getLogger(__name__)
 
@@ -165,11 +165,13 @@ def result(task_id: UUID):
 
 @router.get("/result/{task_id}/layers/{layer}")
 def result_layer(task_id: UUID, layer: str):
-    """One array of an area result, as named in ``meta.layers``."""
-    if layer not in LAYERS:
+    """One array of an area result, as named in ``meta.layers``, or the image
+    ``ground`` of a point result."""
+    if layer not in LAYERS and layer != GROUND_LAYER:
         raise HTTPException(status_code=404, detail="No such layer")
     job = _finished_job(task_id)
-    return _result_file(layer_path(job["id"], layer), "application/octet-stream")
+    media_type = "image/png" if layer == GROUND_LAYER else "application/octet-stream"
+    return _result_file(layer_path(job["id"], layer), media_type)
 
 
 @router.post("/cancel/{task_id}")

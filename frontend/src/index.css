@@ -94,3 +94,22 @@
     width: 1.1rem;
   }
 }
+
+/* The farthest visible ground of a point result: a diamond. The marker itself must not be
+   turned, because MapLibre places it with a transform. */
+.gh-farthest {
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+}
+.gh-farthest::after {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 4px;
+  border: 2px solid #fff;
+  background: #1e78ff;
+  box-shadow: 0 0 0 1px #18181b;
+  transform: rotate(45deg);
+}

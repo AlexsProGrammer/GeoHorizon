@@ -5,8 +5,8 @@ Date: 2026-12-28, for version 0.4.1. Based on using the app in Chrome at desktop
 Done since then (0.5.0) and removed: the layout with a fixed Calculate button, place names, scale bar,
 zoom buttons, hill shading, coordinate search, the phone panel and the message changes, and in 0.6.0
 the search for place names, and in 0.8.0
-the heatmap, the live filters for areas, the position card and editing the area. The
-remaining numbers are unchanged.
+the heatmap, the live filters for areas, the position card and editing the area, and in 0.9.0 the
+live view, the answer and the skyline chart of “One place”. The remaining numbers are unchanged.
 
 ## Your decisions
 
@@ -21,59 +21,12 @@ remaining numbers are unchanged.
 
 | # | Change | Priority | Needs |
 |---|---|---|---|
-| 4 | Live cone, width and target in “One place” | High | – |
-| 6 | Clear answer at the top of each result | High | Visible area from the backend |
 | 7 | Goals set the direction: sun, moon, planets | High | Sun and moon positions |
 | 9 | "My location" | Medium | HTTPS |
-| 11 | Better skyline chart | Medium | – |
 | 13 | Red night mode | Medium | – |
 | 14 | Compare spots | Low | 3 |
 
 ---
-
-## 4. One place: the answer first
-
-**Today:** the panel says "91% open" and shows a chart. The rest has to be read from the dots.
-
-**New:** a header that answers the question directly:
-
-```text
-Good place for a sunset                              91% open
-Free above 2° from 253° to 290° · blocked from 250° to 253°
-Highest obstacle: 11.0° at 250°, 40 m away (forest)
-
-Visible ground   Farthest point   Widest open section   Data checked
-12.4 km²         18.3 km (W)      37°                   9–18 km
-```
-
-*(Example values.)*
-
-### Information to add
-
-| Value | Meaning | Available today? |
-|---|---|---|
-| Visible area | km² of ground you can see within the radius | No, simple to add |
-| Visible share | Share of the ground in the cone that is visible | No, simple to add |
-| Farthest visible point | Distance and direction, marked on the map | Partly, only the average distance |
-| Widest open section | Largest free angle without interruption | No, only the widest blocked one |
-| Height above surroundings | How much higher you are than the land within 1 km | No |
-| Main obstacle | Forest, building or terrain, with distance | Only the distance |
-| Data checked | Distance per direction | Yes, but only as one shortest value |
-| Certainty | Share of directions with enough data, and whether other tree heights change the result | Tree heights: shown for the best spots. Share of data: never shown |
-
-### Visible ground
-
-- Show visible ground as a shaded area instead of thousands of dots. Dots can stay as an option.
-- The green dots on treetops are confusing: they mean that the treetops are visible. Use a separate shade or explain it in the legend.
-
-### Skyline chart
-
-- Show terrain, forest and buildings in different colours, so you see *what* blocks.
-- Always show 360° and highlight the cone. Drag in the chart to turn it.
-- Mark the direction on the map *and* the obstacle itself. Click to keep it selected.
-- Show how far each direction was checked. "Open" with 10 km of data is less certain than with 100 km.
-- Fix the overlapping labels at 0° and −1°.
-- Let keyboard users move through the directions with the arrow keys.
 
 ## 5. Goals that do the work
 
@@ -122,9 +75,8 @@ Visible ground   Farthest point   Widest open section   Data checked
 
 ## Suggested order
 
-1. **One place:** live cone (4), full skyline chart (11).
-2. **Goals:** answer header with visible area (6), then sun and moon, planets, night mode (7, 13).
-3. **Later:** comparing spots (14), peaks and the reverse search.
+1. **Goals:** sun and moon, planets, night mode (7, 13).
+2. **Later:** comparing spots (14), peaks and the reverse search.
 
 ## Open questions
 

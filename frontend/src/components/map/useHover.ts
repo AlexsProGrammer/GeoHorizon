@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import type maplibregl from 'maplibre-gl'
-import { fetchElevation, type DotProperties } from '../../services/api'
+import { fetchElevation } from '../../services/api'
+import { liveHorizon } from '../../services/answer'
+import { groundTooltip } from '../../services/ground'
 import { bearingDeg, nearestHorizonEntry } from '../../services/geometry'
-import { areaDotLines, arcLines, pointDotLines } from '../../services/hover'
+import { areaDotLines, arcLines } from '../../services/hover'
 import { liveResult, nearestPosition } from '../../services/skyline'
 import { currentRun, useMapStore, type HoverInfo } from '../../store/useMapStore'
 import { LAYERS } from './layers'
@@ -50,16 +52,20 @@ function resultLines(map: maplibregl.Map, e: maplibregl.MapMouseEvent): string[]
     const live = liveResult(result, state.runs.area.layers, state.settled) ?? result
     return areaDotLines(live.features[at].properties)
   }
-  const [hit] = map.queryRenderedFeatures(e.point, { layers: [LAYERS.pointDots, LAYERS.arcs] })
-  if (!hit) return []
-  if (hit.layer.id === LAYERS.pointDots) return pointDotLines(hit.properties as DotProperties)
-  // An arc covers many directions: describe the one under the cursor.
   if (result?.type !== 'PointView') return []
-  const entry = nearestHorizonEntry(
-    result.horizon,
-    bearingDeg(result.observer, [e.lngLat.lng, e.lngLat.lat]),
-  )
-  return entry ? arcLines(entry) : []
+  const { lng, lat } = e.lngLat
+  // An arc covers many directions: describe the one under the cursor.
+  if (map.queryRenderedFeatures(e.point, { layers: [LAYERS.arcs] }).length) {
+    const entry = nearestHorizonEntry(
+      liveHorizon(result, state.targetAltitudeDeg),
+      bearingDeg(result.observer, [lng, lat]),
+    )
+    return entry ? arcLines(entry) : []
+  }
+  const { ground } = state
+  if (!ground || ground.id !== state.runs.point.resultId) return []
+  const radiusM = result.meta.settings.radius_km * 1000
+  return groundTooltip(ground.image, result.observer, radiusM, lng, lat) ?? []
 }
 
 export function useHover(map: maplibregl.Map | null) {

@@ -122,7 +122,7 @@ describe('jobs', () => {
     await submit()
     store().applyJob(record('SUCCESS'))
     await vi.waitFor(() => expect(run().result).toBe(RESULT))
-    store().set({ targetAltitudeDeg: 5 })
+    store().set({ observerHeight: 5 }) // a calculation setting
   }
 
   it('keeps the job running when the mode changes', async () => {
@@ -230,17 +230,41 @@ describe('jobs', () => {
     store().applyJob(record('SUCCESS'))
     await vi.waitFor(() => expect(run().result).toBe(RESULT))
     expect(isOutdated(store())).toBe(false)
-    store().set({ targetAltitudeDeg: 5 })
+    store().set({ observerHeight: 5 })
     expect(isOutdated(store())).toBe(true)
-    store().set({ targetAltitudeDeg: 2, terrainExaggeration: 2 })
+    store().set({ observerHeight: 1.8, terrainExaggeration: 2 })
     expect(isOutdated(store())).toBe(false)
+  })
+
+  it('turns the cone without a request or an outdated result', async () => {
+    await submit()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(run().result).toBe(RESULT))
+    store().set({ azimuth: 90, fov: 90, targetAltitudeDeg: 5, panoramicMode: true })
+    expect(isOutdated(store())).toBe(false)
+    expect(isFaded(store())).toBe(false)
+    expect(api.startPointView).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a pinned direction of the chart until it is released', () => {
+    store().setChartAzimuth(10)
+    store().pinChart(20)
+    store().setChartAzimuth(30)
+    expect(store().chartAzimuth).toBe(20)
+    store().pinChart(40) // another one
+    expect([store().chartAzimuth, store().chartPinned]).toEqual([40, true])
+    store().pinChart(40) // the same one again
+    expect(store().chartPinned).toBe(false)
+    store().pinChart(50)
+    store().releaseChart()
+    expect([store().chartAzimuth, store().chartPinned]).toEqual([null, false])
   })
 
   it('sends a full circle for the panoramic view', async () => {
     store().set({ panoramicMode: true })
     await submit()
     expect(api.startPointView).toHaveBeenCalledWith(
-      expect.objectContaining({ fov: 360, display_spacing_m: 50, horizon_km: 100 }),
+      expect.objectContaining({ fov: 360, horizon_km: 100 }),
     )
   })
 })

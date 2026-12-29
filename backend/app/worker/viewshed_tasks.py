@@ -16,7 +16,13 @@ from shapely.ops import transform as shp_transform
 
 from app.core import jobs, settings
 from app.core.db import SessionLocal
-from app.core.results import delete_result, request_key, write_layers, write_result
+from app.core.results import (
+    delete_result,
+    request_key,
+    write_image,
+    write_layers,
+    write_result,
+)
 from app.engine.access import filter_positions, load_access
 from app.engine.area_search import (
     SearchCancelled,
@@ -26,6 +32,7 @@ from app.engine.area_search import (
     score_points,
     trace_skylines,
 )
+from app.engine.ground_image import ground_layer
 from app.engine.ranking import best_spots
 from app.engine.horizon import to_wgs84, ground_height
 from app.engine.prepared import VEGETATION_UNKNOWN
@@ -150,6 +157,8 @@ def _refine(job_id: str, model: TerrainModel, points: list, params: dict,
         features[index]["properties"].update(feature["properties"])
 
 
+GROUND_LAYER = "ground"  # the image of a point result
+
 # How far off the assumed tree height may be.
 TREE_HEIGHT_DOUBT_M = 5.0
 
@@ -264,7 +273,16 @@ def _point_view(job_id: str, params: dict) -> dict:
     jobs.update(job_id, 50, "Tracing the horizon")
     result = point_view(model, params["lng"], params["lat"], params)
     result["meta"]["settings"] = params
+    jobs.update(job_id, 75, "Drawing the visible ground")
+    to_dem = Transformer.from_crs("EPSG:4326", model.crs, always_xy=True)
+    x, y = to_dem.transform(params["lng"], params["lat"])
+    png, result["meta"]["ground"] = ground_layer(
+        model, x, y, params["observer_height"], params["radius_km"] * 1000.0
+    )
+    _check_cancelled(job_id)
     jobs.update(job_id, 90, "Saving the result")
+    # Before the result file, so that a finished job is always complete.
+    write_image(job_id, GROUND_LAYER, png)
     return result
 
 

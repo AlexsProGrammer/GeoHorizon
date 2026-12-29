@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react'
-import { currentRun, useMapStore, type MapState } from '../store/useMapStore'
+import { currentRun, useMapStore, viewOfCone, type MapState } from '../store/useMapStore'
+import { pointSummary } from '../services/answer'
+import type { PointView } from '../services/api'
 import { download, pointSpot, toGeoJson, toGpx } from '../services/export'
+import AnswerHeader from './AnswerHeader'
 import FieldCheckButton from './FieldCheckButton'
 import HorizonChart from './HorizonChart'
 import MapLink from './MapLink'
@@ -12,11 +15,12 @@ export function resultHeadline(state: MapState): string | null {
   const { result } = currentRun(state)
   if (!result) return null
   if (result.type !== 'PointView') return `${result.meta.count.toLocaleString()} positions`
+  const summary = pointSummary(result, viewOfCone(state))
   if (state.goal === 'far') {
     const radius = result.meta.settings.radius_km
-    return `View distance ${result.summary.view_distance_km.toFixed(1)} km of ${radius} km`
+    return `View distance ${summary.view_distance_km.toFixed(1)} km of ${radius} km`
   }
-  const { score } = result.summary
+  const { score } = summary
   return score === null ? 'Not enough data' : `${Math.round(score * 100)}% open`
 }
 
@@ -30,6 +34,9 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
   const setSearchMode = useMapStore((s) => s.setSearchMode)
 
   const point = result?.type === 'PointView' ? result : null
+  // Read on demand: the cone as it is when the button is pressed.
+  const spotOf = (shown: PointView) =>
+    pointSpot(shown, viewOfCone(useMapStore.getState()), goal)
   const back = searchMode === 'point' && hasAreaResult
 
   return (
@@ -41,28 +48,29 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
             <ArrowLeft size={12} /> Back to results
           </button>
         )}
-        {point && (
-          <>
-            <span className="text-xs text-zinc-600">{headline}</span>
-            <button className={buttonClass} onClick={() =>
-              download('geohorizon-point.gpx', 'application/gpx+xml',
-                toGpx([pointSpot(point)], goal, point.meta.settings.radius_km))}>
-              GPX
-            </button>
-            <button className={buttonClass} onClick={() =>
-              download('geohorizon-point.geojson', 'application/geo+json',
-                toGeoJson([pointSpot(point)]))}>
-              GeoJSON
-            </button>
-            <MapLink position={point.observer} />
-            <FieldCheckButton key={point.observer.join()} result={point} />
-          </>
-        )}
+        {point && collapsed && <span className="text-xs text-zinc-600">{headline}</span>}
       </div>
       {!collapsed && result && (
         <div className="min-h-0 overflow-y-auto pb-2">
           {result.type === 'PointView' ? (
-            <HorizonChart result={result} />
+            <>
+              <AnswerHeader result={result} />
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <button className={buttonClass} onClick={() =>
+                  download('geohorizon-point.gpx', 'application/gpx+xml',
+                    toGpx([spotOf(result)], goal, result.meta.settings.radius_km))}>
+                  GPX
+                </button>
+                <button className={buttonClass} onClick={() =>
+                  download('geohorizon-point.geojson', 'application/geo+json',
+                    toGeoJson([spotOf(result)]))}>
+                  GeoJSON
+                </button>
+                <MapLink position={result.observer} />
+                <FieldCheckButton key={result.observer.join()} result={result} />
+              </div>
+              <HorizonChart key={result.observer.join()} result={result} />
+            </>
           ) : (
             <ResultsPanel />
           )}

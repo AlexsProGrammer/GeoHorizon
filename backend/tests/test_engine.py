@@ -100,13 +100,15 @@ def test_point_view_and_dot_spacing():
     lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
 
     def view(spacing):
-        return point_view(model, lng, lat, {**PARAMS, "display_spacing_m": spacing})
+        return point_view(
+            model, lng, lat, {**PARAMS, "include_dots": True, "display_spacing_m": spacing}
+        )
 
     fine, coarse = view(50.0), view(100.0)
 
     assert fine["summary"] == coarse["summary"]
     assert fine["horizon"] == coarse["horizon"]
-    assert len(fine["horizon"]) == 81
+    assert len(fine["horizon"]) == 720
     assert fine["meta"]["warnings"] == []
 
     def states(result):
@@ -216,7 +218,8 @@ def _wide_flat_model():
 @pytest.mark.parametrize("fov", [40.0, 360.0])
 def test_the_number_of_dots_is_limited(fov):
     lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
-    params = {**PARAMS, "fov": fov, "radius_km": 50.0, "display_spacing_m": 10.0}
+    params = {**PARAMS, "fov": fov, "radius_km": 50.0, "display_spacing_m": 10.0,
+              "include_dots": True}
 
     result = point_view(_wide_flat_model(), lng, lat, params)
 
@@ -231,7 +234,8 @@ def test_the_number_of_dots_is_limited(fov):
 def test_a_spacing_within_the_limit_is_kept():
     lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
 
-    result = point_view(make_model(terrain.flat()), lng, lat, {**PARAMS, "display_spacing_m": 50.0})
+    params = {**PARAMS, "include_dots": True, "display_spacing_m": 50.0}
+    result = point_view(make_model(terrain.flat()), lng, lat, params)
 
     assert result["meta"]["display_spacing_m"] == 50.0
     assert result["meta"]["warnings"] == []

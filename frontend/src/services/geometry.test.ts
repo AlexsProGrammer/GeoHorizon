@@ -28,6 +28,9 @@ function horizon(
     azimuth: (from + i * step + 360) % 360,
     angle_deg: 0,
     blocker_km: 1,
+    kind: 1,
+    farthest_km: 1,
+    visible_km2: 0,
     checked_km: 100,
     status: status(i),
   }))

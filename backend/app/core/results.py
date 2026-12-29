@@ -52,6 +52,10 @@ def write_layers(job_id: str, layers: dict) -> None:
         _write(layer_path(job_id, name), array.tobytes())
 
 
+def write_image(job_id: str, layer: str, png: bytes) -> None:
+    _write(layer_path(job_id, layer), png)
+
+
 def delete_result(job_id: str) -> None:
     result_path(job_id).unlink(missing_ok=True)
     for path in settings.RESULTS_DIR.glob(f"{job_id}.*.bin"):

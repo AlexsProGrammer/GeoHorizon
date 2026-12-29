@@ -17,7 +17,6 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   observerHeight: 1.8,
   treeHeight: 25,
   buildingHeight: 15,
-  displaySpacingM: 50,
   gridStepM: 50,
   skipBuildingsWater: true,
   skipDenseForest: false,
@@ -28,7 +27,7 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
 
 /** The settings under "Advanced". */
 const ADVANCED = [
-  'horizonKm', 'radiusKm', 'gridStepM', 'displaySpacingM', 'skipBuildingsWater',
+  'horizonKm', 'radiusKm', 'gridStepM', 'skipBuildingsWater',
   'skipDenseForest', 'maxPathDistanceM', 'treeHeight', 'buildingHeight', 'observerHeight',
   'terrainExaggeration', 'hillShading',
 ] as const

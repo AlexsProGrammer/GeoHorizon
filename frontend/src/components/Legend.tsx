@@ -1,12 +1,13 @@
+import { GROUND, GROUND_STYLES, TREETOP_PATTERN } from '../services/ground'
 import { BORDERS, PALETTES, type FarMeasure, type PaletteName } from '../services/heatmap'
 import { currentRun, useMapStore } from '../store/useMapStore'
 import { Check, selectClass } from './sidebar/controls'
 import { GOAL_LABELS, QUALITY, QUALITY_KEYS, type QualityKey } from '../services/quality'
 
 const POINT_LABELS: Record<QualityKey, string> = {
-  green: 'Visible / open horizon',
+  green: 'Visible ground / open horizon',
   yellow: 'Barely visible / tight',
-  red: 'Hidden / blocked horizon',
+  red: 'Hidden ground / blocked horizon',
   grey: 'Not enough data',
 }
 
@@ -17,6 +18,10 @@ const SWATCH: Record<QualityKey, string> = {
   red: 'h-3 w-3 border-2 border-gray-900',
   grey: 'h-2.5 w-2.5 border border-gray-600',
 }
+
+const treetop = GROUND_STYLES[GROUND.treetop].colour
+const TREETOP_SWATCH =
+  `repeating-linear-gradient(45deg, ${treetop} 0 3px, ${TREETOP_PATTERN} 3px 4px)`
 
 /** The colour steps of the heatmap, and how it is drawn. */
 function HeatmapLegend() {
@@ -97,7 +102,7 @@ export default function Legend() {
   return (
     <section className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
       <h2 className="mb-2 text-sm font-semibold text-zinc-700">
-        Legend: {searchMode === 'point' ? 'dots and horizon arc' : goal === 'far' ? 'view distance' : 'open directions'}
+        Legend: {searchMode === 'point' ? 'visible ground and horizon arc' : goal === 'far' ? 'view distance' : 'open directions'}
       </h2>
       {heatmap && <HeatmapLegend />}
       <div className="flex flex-col gap-1.5">
@@ -120,6 +125,13 @@ export default function Legend() {
             </span>
           </label>
         ))}
+        {searchMode === 'point' && (
+          <p className="flex items-center gap-2.5 pl-6 text-sm text-zinc-800">
+            <span aria-hidden="true" className="h-4 w-4 shrink-0 border border-green-900"
+              style={{ background: TREETOP_SWATCH }} />
+            <span>You see the treetops or roof, not the ground</span>
+          </p>
+        )}
       </div>
     </section>
   )

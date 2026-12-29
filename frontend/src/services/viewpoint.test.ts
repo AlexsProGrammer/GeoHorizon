@@ -3,7 +3,7 @@ import { featureFilter, createExpression } from '@maplibre/maplibre-gl-style-spe
 import { describe, expect, it } from 'vitest'
 import { validateXML } from 'xmllint-wasm'
 import type { AreaResult, HorizonEntry, ViewSummary } from './api'
-import { chartModel, describeHorizon } from './chart'
+import { chartModel, describeHorizon, gripAt, turnedTo, widthTo, windowParts } from './chart'
 import { areaSpots, toGeoJson, toGpx } from './export'
 import { distanceM } from './geometry'
 import { PRESETS } from './presets'
@@ -131,28 +131,56 @@ const horizon = (from: number, angles: (number | null)[], target = 2): HorizonEn
     blocker_km: 1.2,
     checked_km: 100,
     status: angle === null ? 'unknown' : angle > target ? 'blocked' : 'open',
+    kind: 1,
+    farthest_km: 1,
+    visible_km2: 0,
   }))
 
 const flat = (count: number, angle = 0) => Array<number>(count).fill(angle)
 
 describe('horizon chart', () => {
-  it('starts at the left edge of a view across north', () => {
-    const model = chartModel(horizon(340, flat(41)), 2)
-    expect(model.span).toBe(41)
+  it('labels a part of the circle across north', () => {
+    const model = chartModel(horizon(340, flat(41)), 2, 340, 41)
     const north = model.ticks.find((t) => t.label === 'N')!
-    expect(north.offset).toBe(20.5)
+    expect(north.offset).toBe(20)
     expect(model.ticks.every((t) => t.offset >= 0 && t.offset <= model.span)).toBe(true)
   })
 
-  it('labels the four directions of a panorama', () => {
-    const labels = chartModel(horizon(0, flat(360)), 2).ticks.map((t) => t.label)
+  it('labels the four directions of the circle', () => {
+    const labels = chartModel(horizon(0, flat(360)), 2, 90, 360).ticks.map((t) => t.label)
     expect(labels).toEqual(expect.arrayContaining(['N', 'E', 'S', 'W']))
   })
 
   it('has room for negative angles and the target', () => {
-    const model = chartModel(horizon(250, [-4.2, -0.5, null]), 10)
+    const model = chartModel(horizon(250, [-4.2, -0.5, null]), 10, 0, 360)
     expect(model.yMin).toBeLessThanOrEqual(-5)
     expect(model.yMax).toBeGreaterThanOrEqual(12)
+  })
+
+  it('splits a window over the edge of the chart', () => {
+    const model = { left: 90, span: 360 }
+    expect(windowParts(model, 270, 40)).toEqual([[160, 200]])
+    expect(windowParts(model, 90, 40)).toEqual([[340, 360], [0, 20]])
+    expect(windowParts({ left: 240, span: 60 }, 270, 40)).toEqual([[10, 50]])
+  })
+
+  it('knows what a drag takes hold of', () => {
+    const model = chartModel(horizon(0, flat(360)), 2, 90, 360)
+    const view = { azimuth: 270, fov: 40 }
+    // 2 pixels per degree: the window is from 160 to 200 degrees.
+    expect(gripAt(model, view, 161, 2, 50)).toBe('left')
+    expect(gripAt(model, view, 199, 2, 50)).toBe('right')
+    expect(gripAt(model, view, 180, 2, 50)).toBe('move')
+    expect(gripAt(model, view, 180, 2, 3)).toBe('target')
+    expect(gripAt(model, view, 40, 2, 50)).toBeNull()
+    expect(gripAt(model, { azimuth: 270, fov: 360 }, 180, 2, 50)).toBeNull()
+  })
+
+  it('turns and widens the cone by dragging', () => {
+    expect(turnedTo(350, 100, 130)).toBe(20)
+    expect(widthTo(270, 300)).toBe(60)
+    expect(widthTo(0, 351)).toBe(20)
+    expect(widthTo(270, 271)).toBe(10)
   })
 
   it('describes open and blocked parts', () => {
@@ -180,7 +208,7 @@ const view: SharedView = {
   searchMode: 'area', goal: 'far', dataset: 'dem & more.tif', observer: null,
   vertices: [[12.6, 47.8], [12.7, 47.8], [12.7, 47.9]],
   azimuth: 0, fov: 40, panoramicMode: false, targetAltitudeDeg: 0.5, horizonKm: 100,
-  radiusKm: 10, observerHeight: 1.8, treeHeight: 0, buildingHeight: 15, displaySpacingM: 50,
+  radiusKm: 10, observerHeight: 1.8, treeHeight: 0, buildingHeight: 15,
   gridStepM: 50, skipBuildingsWater: false, skipDenseForest: true, maxPathDistanceM: 100,
 }
 

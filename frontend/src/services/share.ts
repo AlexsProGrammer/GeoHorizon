@@ -10,7 +10,6 @@ export const RANGES = {
   targetAltitudeDeg: { min: 0, max: 45, step: 0.5 },
   radiusKm: { min: 1, max: 50, step: 1 },
   horizonKm: { min: 5, max: 200, step: 5 },
-  displaySpacingM: { min: 10, max: 500, step: 10 },
   gridStepM: { min: 10, max: 500, step: 10 },
   treeHeight: { min: 0, max: 100, step: 1 },
   buildingHeight: { min: 0, max: 100, step: 1 },
@@ -21,7 +20,7 @@ export type NumberSetting = keyof typeof RANGES
 
 const KEYS: Record<NumberSetting, string> = {
   azimuth: 'az', fov: 'fov', targetAltitudeDeg: 'alt', radiusKm: 'r', horizonKm: 'hz',
-  displaySpacingM: 'ds', gridStepM: 'gs', treeHeight: 'th', buildingHeight: 'bh',
+  gridStepM: 'gs', treeHeight: 'th', buildingHeight: 'bh',
   observerHeight: 'oh',
 }
 

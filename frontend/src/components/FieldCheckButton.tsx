@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import type { PointView } from '../services/api'
 import { fieldCheckRow } from '../services/fieldCheck'
+import { useMapStore, viewOfCone } from '../store/useMapStore'
 import { buttonClass } from './ResultsPanel'
 
 export default function FieldCheckButton({ result }: { result: PointView }) {
   const [copied, setCopied] = useState<{ row: string; done: boolean } | null>(null)
 
   async function copy() {
-    const row = fieldCheckRow(result)
+    const state = useMapStore.getState()
+    const row = fieldCheckRow(result, viewOfCone(state), state.goal)
     try {
       // Only available over HTTPS or on localhost.
       await navigator.clipboard.writeText(row)

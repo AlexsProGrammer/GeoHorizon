@@ -17,12 +17,15 @@ from sqlalchemy import text
 
 from app.api.schemas import PointRequest
 from app.engine import coverage, prepared, terrain_model
+from app.engine.horizon import to_wgs84
 from app.engine.sightlines import point_view
 from app.models.gis import data_versions
 from app.worker import raster_import, vector_import, viewshed_tasks
+from tests import terrain
 from tests.test_data_management import _row, api, town  # noqa: F401
 from tests.test_api_jobs import redis_server  # noqa: F401
 from tests.test_ingestion import db, db_engine  # noqa: F401
+from tests.test_scenarios import UTM32, make_model
 from tests.test_prepared import TO_WGS84, _Db, _rows, _wgs84
 from tests.test_prepared import _write_dem as _write
 
@@ -371,3 +374,24 @@ def test_the_obstacle_tile_names_objects_and_heights_by_hand(api, db, town):  # 
     assert response.status_code == 200
     for name in (b"osm_id", b"osm_type", b"by_hand", b"height", b"vegetation"):
         assert name in response.content
+
+
+def test_a_horizon_says_when_the_height_is_assumed():
+    """An obstacle of unknown height is marked, a mapped one is not."""
+    lng, lat = to_wgs84(UTM32, terrain.OBSERVER_X, terrain.OBSERVER_Y)
+    shape = (terrain.SIZE, terrain.SIZE)
+    known = np.zeros(shape, dtype=np.float32)
+    flags = np.zeros(shape, dtype=np.uint16)
+    centre = terrain.CENTRE
+    flags[:, centre - 62:centre - 60] = prepared.VEGETATION_UNKNOWN  # west
+    known = known.astype(np.uint16)
+    known[:, centre + 60:centre + 62] = 200  # east, in decimetres
+    flat, _ = terrain.flat()
+    surface, mask, dense = prepared.compose(flat, known, flags, 25.0, 15.0)
+    base = make_model((flat, surface))
+    model = replace(base, known=known, flags=flags)
+
+    horizon = point_view(model, lng, lat, _params())["horizon"]
+
+    assert horizon[540]["assumed"] is True
+    assert "assumed" not in horizon[180]

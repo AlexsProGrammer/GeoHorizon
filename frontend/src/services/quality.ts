@@ -1,7 +1,7 @@
 /** The only place with colours and score thresholds. */
 
 import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl'
-import type { AzimuthStatus, DotState } from './api'
+import type { AzimuthStatus } from './api'
 
 export const QUALITY = {
   green: { min: 0.7, color: '#22c55e', label: 'Open (70–100%)' },
@@ -32,12 +32,6 @@ export type QualityKey = keyof typeof QUALITY
 export type QualityVisibility = Record<QualityKey, boolean>
 
 export const QUALITY_KEYS = Object.keys(QUALITY) as QualityKey[]
-
-export const DOT_QUALITY: Record<DotState, QualityKey> = {
-  clear: 'green',
-  grazing: 'yellow',
-  blocked: 'red',
-}
 
 export const ARC_QUALITY: Record<AzimuthStatus, QualityKey> = {
   open: 'green',
@@ -110,7 +104,6 @@ function lookup(property: string, table: Record<string, QualityKey>): Expression
   ] as unknown as ExpressionSpecification
 }
 
-export const DOT_CATEGORY = lookup('state', DOT_QUALITY)
 export const ARC_CATEGORY = lookup('status', ARC_QUALITY)
 
 /** A value per quality, for paint properties. */

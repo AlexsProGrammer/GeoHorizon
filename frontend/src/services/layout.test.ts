@@ -30,7 +30,6 @@ it('opens an old link with the same request', () => {
   expect(request).toEqual({
     dataset: 'dem.tif', lng: 12.59, lat: 47.96, azimuth: 300, fov: 30, target_altitude_deg: 5,
     horizon_km: 80, radius_km: 12, observer_height: 2, tree_height: 25, building_height: 10,
-    display_spacing_m: 40,
   })
 })
 

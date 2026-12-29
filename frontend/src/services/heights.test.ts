@@ -27,20 +27,24 @@ describe('field check row', () => {
   const result = {
     type: 'PointView',
     observer: [12.65061, 47.84367],
-    summary: {
-      score: 1, worst_horizon_deg: -0.57, checked_km: 18.3, view_distance_km: 4.2,
-    },
+    ground_m: 500,
+    eye_m: 501.8,
+    relief_m: 0,
+    horizon: Array.from({ length: 720 }, (_, i) => ({
+      azimuth: i / 2, angle_deg: -0.57, blocker_km: 1, checked_km: 18.3, status: 'open',
+      kind: 1, farthest_km: 4.2, visible_km2: 0.01,
+    })),
     meta: {
       settings: {
         dataset: 'dem.tif', azimuth: 270, fov: 40, target_altitude_deg: 2, horizon_km: 100,
-        observer_height: 1.8, tree_height: 25, building_height: 15,
+        observer_height: 1.8, tree_height: 25, building_height: 15, radius_km: 10,
       },
       warnings: [{ code: 'NO_OBSTACLE_DATA', message: 'No buildings | forests.' }],
     },
   } as unknown as PointView
 
   it('is one row of the table in docs/field-check.md', () => {
-    const row = fieldCheckRow(result)
+    const row = fieldCheckRow(result, { azimuth: 270, fov: 40, target: 2 }, 'sky')
 
     expect(row).not.toContain('\n')
     // Eight columns, so a "|" inside a text must not add one.
@@ -48,6 +52,7 @@ describe('field check row', () => {
     expect(row).toContain('47.84367, 12.65061')
     expect(row).toContain('270° (40°)')
     expect(row).toContain('Score 100%, horizon at most -0.57°, checked 18.3 km')
+    expect(row).toContain('Good place for a sunset, 100% open.')
     expect(row).toContain('trees 25 m')
     expect(row).toContain('No buildings \\| forests.')
   })

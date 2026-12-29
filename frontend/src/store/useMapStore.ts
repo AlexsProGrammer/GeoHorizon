@@ -29,6 +29,7 @@ import {
 } from '../services/request'
 import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
 import type { SharedView } from '../services/share'
+import type { Ground } from '../services/ground'
 import type { FarMeasure, PaletteName } from '../services/heatmap'
 import { LAYER_NAMES, LAYER_TYPES, RAYS, type LayerName, type Layers, type View } from '../services/skyline'
 
@@ -127,7 +128,11 @@ export interface MapState extends Settings, DisplaySettings {
 
   highlight: number | null // feature index of the hovered spot
   focus: { center: [number, number] } | null // where the map should fly to
-  chartAzimuth: number | null // direction hovered in the horizon chart
+  chartAzimuth: number | null // direction hovered or pinned in the horizon chart
+  chartPinned: boolean // then hovering does not change it
+  /** The visible ground of the point result of job ``id``. */
+  ground: { id: string; image: Ground } | null
+  groundError: string | null
   selected: number | null // feature index of the position whose card is open
   editingArea: boolean // the corners of an area with a result can be dragged
   /** The cone once it rests: the ranked list follows this one. */
@@ -161,6 +166,9 @@ export interface MapState extends Settings, DisplaySettings {
   setHighlight: (index: number | null) => void
   focusOn: (center: [number, number]) => void
   setChartAzimuth: (azimuth: number | null) => void
+  /** Keep a direction; the same one again lets it go. */
+  pinChart: (azimuth: number) => void
+  releaseChart: () => void
   toggleQuality: (key: QualityKey) => void
   showNotice: (message: string | null) => void
   setHover: (hover: HoverInfo | null) => void
@@ -179,6 +187,8 @@ export interface MapState extends Settings, DisplaySettings {
   loadDatasets: () => Promise<void>
   refreshLimits: () => Promise<void>
 }
+
+const NO_CHART_DIRECTION = { chartAzimuth: null, chartPinned: false }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -267,7 +277,9 @@ export const useMapStore = create<MapState>((set, get) => {
     legendVisibility: { green: true, yellow: true, red: true, grey: true },
     highlight: null,
     focus: null,
-    chartAzimuth: null,
+    ...NO_CHART_DIRECTION,
+    ground: null,
+    groundError: null,
 
     undo: null,
     seenNotes: [],
@@ -290,7 +302,7 @@ export const useMapStore = create<MapState>((set, get) => {
         draftVertices: [],
         notice: null,
         highlight: null,
-        chartAzimuth: null,
+        ...NO_CHART_DIRECTION,
       })
     },
 
@@ -314,7 +326,15 @@ export const useMapStore = create<MapState>((set, get) => {
 
     setHighlight: (highlight) => set({ highlight }),
     focusOn: (center) => set({ focus: { center } }),
-    setChartAzimuth: (chartAzimuth) => set({ chartAzimuth }),
+    setChartAzimuth: (chartAzimuth) => {
+      if (!get().chartPinned) set({ chartAzimuth })
+    },
+    pinChart: (azimuth) =>
+      set((state) => ({
+        chartAzimuth: azimuth,
+        chartPinned: !(state.chartPinned && state.chartAzimuth === azimuth),
+      })),
+    releaseChart: () => set(NO_CHART_DIRECTION),
 
     setDataset: (dataset) => set({ dataset }),
 
@@ -506,7 +526,7 @@ export const useMapStore = create<MapState>((set, get) => {
           void get().loadLayers(['angle'])
         }
         // These point into the result that was just replaced.
-        if (mode === get().searchMode) set({ highlight: null, chartAzimuth: null })
+        if (mode === get().searchMode) set({ highlight: null, ...NO_CHART_DIRECTION })
       } catch (error) {
         if (replaced()) return
         patch(mode, { resultError: message(error) })
@@ -534,7 +554,7 @@ export const useMapStore = create<MapState>((set, get) => {
         selected: null,
         editingArea: false,
         highlight: null,
-        chartAzimuth: null,
+        ...NO_CHART_DIRECTION,
         notice: null,
       })
     },

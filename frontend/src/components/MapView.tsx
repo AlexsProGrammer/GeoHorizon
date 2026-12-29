@@ -5,6 +5,7 @@ import { activeWarnings, currentRun, isFaded, useMapStore } from '../store/useMa
 import {
   destinationPoint, distanceM, pointInCoverage, polygonCentre, uncoveredArea,
 } from '../services/geometry'
+import { farthestPoint, liveHorizon } from '../services/answer'
 import { useLiveArea } from '../hooks/useLiveArea'
 import AreaBar from './AreaBar'
 import { OBSTACLE_WARNINGS } from '../services/warnings'
@@ -17,6 +18,7 @@ import {
   setCoverage,
   setDataLayers,
   setHillshade,
+  setMask,
   setRay,
   setResult,
   setResultStyle,
@@ -25,6 +27,7 @@ import {
 } from './map/layers'
 import { useAreaDrawing } from './map/useAreaDrawing'
 import { useAreaEditing } from './map/useAreaEditing'
+import { useGround } from './map/useGround'
 import { useHeatmap } from './map/useHeatmap'
 import { useHover } from './map/useHover'
 import { useMap } from './map/useMap'
@@ -38,6 +41,7 @@ export default function MapView() {
   useSpotMarkers(map)
   useAreaEditing(map)
   const range = useHeatmap(map)
+  useGround(map)
   const area = useLiveArea()
 
   const searchMode = useMapStore((s) => s.searchMode)
@@ -69,11 +73,42 @@ export default function MapView() {
     ? at
     : previewCentre(searchMode, observer, searchPolygon, draftVertices)
 
+  // A blue fill would tint the colours of a result.
+  const overImage = searchMode === 'point' && result?.type === 'PointView'
   useEffect(() => {
     if (!map) return
     const radius = overResult ? Math.min(radiusKm, reachM / 1000) : radiusKm
-    setCone(map, centre, radius, azimuth, fov, overResult)
-  }, [map, centre?.[0], centre?.[1], overResult, reachM, radiusKm, azimuth, fov])
+    setCone(map, centre, radius, azimuth, fov, overResult || overImage)
+  }, [map, centre?.[0], centre?.[1], overResult, overImage, reachM, radiusKm, azimuth, fov])
+
+  // What is outside the cone of a point result is dimmed, where the result is.
+  const point = searchMode === 'point' && result?.type === 'PointView' ? result : null
+  useEffect(() => {
+    if (!map) return
+    setMask(map, point?.observer ?? null, point?.meta.settings.radius_km ?? 0, azimuth, fov)
+  }, [map, point, azimuth, fov])
+
+  const target = useMapStore((s) => s.targetAltitudeDeg)
+  const horizon = point ? liveHorizon(point, target) : undefined
+
+  const farthest = point && farthestPoint(point, { azimuth, fov, target })
+  useEffect(() => {
+    if (!map || !point || !farthest) return
+    const [lng, lat] = point.observer
+    const at = destinationPoint(lng, lat, farthest.km * 1000, farthest.azimuth)
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'gh-farthest'
+    button.title = `Farthest visible ground, ${farthest.km.toFixed(1)} km`
+    button.addEventListener('click', (e) => {
+      e.stopPropagation() // not a click on the map
+      useMapStore.getState().focusOn(at)
+    })
+    const marker = new maplibregl.Marker({ element: button }).setLngLat(at).addTo(map)
+    // After addTo, which sets a generic label.
+    button.setAttribute('aria-label', button.title)
+    return () => void marker.remove()
+  }, [map, point, farthest?.azimuth, farthest?.km])
 
   useRotateHandle(map, centre ?? (overResult ? middle : null), overResult && !at ? reachM : null)
 
@@ -89,8 +124,8 @@ export default function MapView() {
     ? (showPositions ? area.result : null)
     : result
   useEffect(() => {
-    if (map) setResult(map, drawn)
-  }, [map, drawn])
+    if (map) setResult(map, drawn, horizon)
+  }, [map, drawn, horizon])
 
   const goal = useMapStore((s) => s.goal)
   const minScore = useMapStore((s) => s.minScore)
@@ -107,14 +142,13 @@ export default function MapView() {
   const chartAzimuth = useMapStore((s) => s.chartAzimuth)
   useEffect(() => {
     if (!map) return
-    const point = result?.type === 'PointView' ? result : null
     const entry = point?.horizon.find((h) => h.azimuth === chartAzimuth)
     if (!point || !entry) return setRay(map, null)
     const [lng, lat] = point.observer
     // As far as the point that limits the view in this direction.
     const km = entry.blocker_km || point.meta.settings.radius_km
     setRay(map, [point.observer, destinationPoint(lng, lat, km * 1000, entry.azimuth)])
-  }, [map, result, chartAzimuth])
+  }, [map, point, chartAzimuth])
 
   const imported = useDataStore((s) => s.imported)
   const showElevation = useDataStore((s) => s.showElevation)

@@ -6,6 +6,7 @@ import {
   obstacleTileUrl,
   terrainTileUrl,
   type AnalysisResult,
+  type HorizonEntry,
   type ImportedDataset,
 } from '../../services/api'
 import {
@@ -16,7 +17,6 @@ import {
 } from '../../services/geometry'
 import {
   ARC_CATEGORY,
-  DOT_CATEGORY,
   SCORE_CATEGORY,
   areaFilter,
   byQuality,
@@ -28,7 +28,7 @@ import {
   type SpotFilters,
 } from '../../services/quality'
 
-export const LAYERS = { areaDots: 'gh-result', pointDots: 'gh-los', arcs: 'gh-horizon-arc' }
+export const LAYERS = { areaDots: 'gh-result', arcs: 'gh-horizon-arc' }
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
 const OUTDATED_OPACITY = 0.3
@@ -124,23 +124,32 @@ export function addOverlays(map: maplibregl.Map) {
     id: 'gh-handle-line', type: 'line', source: 'gh-handle-line',
     paint: { 'line-color': '#1e78ff', 'line-width': 2 },
   }, below)
-  map.addSource('gh-ray', { type: 'geojson', data: EMPTY })
-  map.addLayer({
-    id: 'gh-ray', type: 'line', source: 'gh-ray',
-    paint: { 'line-color': '#18181b', 'line-width': 2 },
-  }, below)
 
-  map.addSource(LAYERS.pointDots, { type: 'geojson', data: EMPTY })
-  map.addLayer({
-    id: LAYERS.pointDots, type: 'circle', source: LAYERS.pointDots,
-    paint: dotPaint(DOT_CATEGORY, 4, 11, 15),
-  }, below)
   map.addSource(LAYERS.arcs, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: LAYERS.arcs, type: 'line', source: LAYERS.arcs,
     paint: {
       'line-color': colorByQuality(ARC_CATEGORY),
       'line-width': byQuality(ARC_CATEGORY, { green: 5, yellow: 5, red: 8, grey: 5 }),
+    },
+  }, below)
+  // Above the arcs, so that what is outside the cone is dimmed with the image.
+  map.addSource('gh-mask', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-mask', type: 'fill', source: 'gh-mask',
+    paint: { 'fill-color': '#ffffff', 'fill-opacity': 0.55 },
+  }, below)
+  map.addSource('gh-ray', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-ray', type: 'line', source: 'gh-ray',
+    paint: { 'line-color': '#18181b', 'line-width': 2 },
+  }, below)
+  // The obstacle at the end of the line.
+  map.addLayer({
+    id: 'gh-ray-end', type: 'circle', source: 'gh-ray', filter: ['==', ['geometry-type'], 'Point'],
+    paint: {
+      'circle-radius': 6, 'circle-color': '#ffffff',
+      'circle-stroke-color': '#18181b', 'circle-stroke-width': 3,
     },
   }, below)
   map.addSource(LAYERS.areaDots, { type: 'geojson', data: EMPTY })
@@ -201,10 +210,13 @@ export function setArea(
   )
 }
 
-export function setResult(map: maplibregl.Map, result: AnalysisResult | null) {
+export function setResult(
+  map: maplibregl.Map,
+  result: AnalysisResult | null,
+  horizon?: HorizonEntry[], // of a point result, rated for the cone's target
+) {
   const point = result?.type === 'PointView' ? result : null
   setData(map, LAYERS.areaDots, result?.type === 'FeatureCollection' ? result : null)
-  setData(map, LAYERS.pointDots, point && point.samples)
   setData(
     map,
     LAYERS.arcs,
@@ -213,7 +225,7 @@ export function setResult(map: maplibregl.Map, result: AnalysisResult | null) {
         point.observer[0],
         point.observer[1],
         point.meta.settings.radius_km,
-        point.horizon,
+        horizon ?? point.horizon,
       ),
   )
 }
@@ -233,22 +245,36 @@ export function setResultStyle(map: maplibregl.Map, style: ResultStyle) {
     map.setPaintProperty(LAYERS.areaDots, property, value)
   }
   map.setFilter(LAYERS.areaDots, areaFilter(category, style.visibility, style))
-  map.setFilter(LAYERS.pointDots, visibilityFilter(DOT_CATEGORY, style.visibility))
   map.setFilter(LAYERS.arcs, visibilityFilter(ARC_CATEGORY, style.visibility))
 
   const opacity = style.outdated ? OUTDATED_OPACITY : 1
-  for (const id of [LAYERS.areaDots, LAYERS.pointDots]) {
-    map.setPaintProperty(id, 'circle-opacity', opacity)
-    map.setPaintProperty(id, 'circle-stroke-opacity', opacity)
-  }
+  map.setPaintProperty(LAYERS.areaDots, 'circle-opacity', opacity)
+  map.setPaintProperty(LAYERS.areaDots, 'circle-stroke-opacity', opacity)
   map.setPaintProperty(LAYERS.arcs, 'line-opacity', opacity)
 }
 
-/** The line of the direction hovered in the horizon chart. */
+/** The line of the direction picked in the horizon chart, with its obstacle. */
 export function setRay(map: maplibregl.Map, line: [number, number][] | null) {
   setData(map, 'gh-ray', line && {
-    type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line },
+    type: 'FeatureCollection',
+    features: [
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } },
+      { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: line.at(-1)! } },
+    ],
   })
+}
+
+/** Dim everything outside the cone: the rest of the circle, a little wider than the arcs. */
+export function setMask(
+  map: maplibregl.Map,
+  centre: [number, number] | null,
+  radiusKm: number,
+  azimuth: number,
+  fov: number,
+) {
+  setData(map, 'gh-mask', centre && fov < 360
+    ? buildConePolygon(centre[0], centre[1], radiusKm * 1.05, azimuth + 180, 360 - fov)
+    : null)
 }
 
 export const OBSTACLE_LAYERS = [
@@ -306,8 +332,8 @@ export function setDataLayers(
         id: layer.id, type: 'fill', source, 'source-layer': layer.sourceLayer, minzoom: 12,
         paint: { 'fill-color': layer.color, 'fill-opacity': 0.45 },
       },
-      // Below the results.
-      LAYERS.pointDots,
+      // Above the image of the visible ground.
+      LAYERS.arcs,
     )
   }
 }
@@ -343,45 +369,100 @@ export function setHandleLine(map: maplibregl.Map, line: [number, number][] | nu
 }
 
 const HEAT = 'gh-heat'
+const GROUND = 'gh-ground'
 const SEARCH_FILL_OPACITY = 0.14
 let heatOpacity = 0.7
+let groundOpacity = 1
 
-/** Draw ``canvas`` with its corners at ``corners``, below the outlines and names. */
-export function setHeatmap(
-  map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
+const padded = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>()
+
+/**
+ * MapLibre 5 draws a square canvas with a power-of-two side black: it asks for
+ * mipmaps that it never makes. One transparent column avoids that.
+ */
+function uploadable(
+  canvas: HTMLCanvasElement, corners: [number, number][],
+): [HTMLCanvasElement, [number, number][]] {
+  const { width, height } = canvas
+  if (width !== height || (width & (width - 1)) !== 0) return [canvas, corners]
+  const copy = padded.get(canvas) ?? document.createElement('canvas')
+  padded.set(canvas, copy)
+  copy.width = width + 1
+  copy.height = height
+  copy.getContext('2d')!.drawImage(canvas, 0, 0)
+  // The east corners move out by that column.
+  const [nw, ne, se, sw] = corners
+  const out = (from: number[], to: number[]): [number, number] =>
+    [to[0] + (to[0] - from[0]) / width, to[1] + (to[1] - from[1]) / width]
+  return [copy, [nw, out(nw, ne), out(sw, se), sw]]
+}
+
+/** Draw ``image`` with its corners at ``corners``, below the outlines and names. */
+function setImage(
+  map: maplibregl.Map, id: string, image: HTMLCanvasElement, at: [number, number][],
+  opacity: number,
 ) {
+  const [canvas, corners] = uploadable(image, at)
   const coordinates = corners as maplibregl.Coordinates
-  let source = map.getSource<maplibregl.CanvasSource>(HEAT)
-  if (source && source.canvas !== canvas) removeHeatmap(map)
-  if (!map.getSource(HEAT)) {
-    map.addSource(HEAT, { type: 'canvas', canvas, coordinates, animate: false })
+  let source = map.getSource<maplibregl.CanvasSource>(id)
+  if (source && source.canvas !== canvas) removeImage(map, id)
+  if (!map.getSource(id)) {
+    map.addSource(id, { type: 'canvas', canvas, coordinates, animate: false })
     map.addLayer({
-      id: HEAT, type: 'raster', source: HEAT,
+      id, type: 'raster', source: id,
       paint: {
-        'raster-resampling': 'nearest', 'raster-fade-duration': 0, 'raster-opacity': heatOpacity,
+        'raster-resampling': 'nearest', 'raster-fade-duration': 0, 'raster-opacity': opacity,
       },
     }, 'gh-cone-fill')
-    // Its green fill would tint the colours.
-    map.setPaintProperty('gh-search-fill', 'fill-opacity', 0)
     return
   }
-  source = map.getSource<maplibregl.CanvasSource>(HEAT)!
+  source = map.getSource<maplibregl.CanvasSource>(id)!
   source.play() // uploads the canvas
   source.pause()
   // Also tells the 3D terrain to draw it again.
   source.setCoordinates(coordinates)
 }
 
+function removeImage(map: maplibregl.Map, id: string) {
+  if (!map.getSource(id)) return
+  map.removeLayer(id)
+  map.removeSource(id)
+}
+
+function setImageOpacity(map: maplibregl.Map, id: string, opacity: number) {
+  if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', opacity)
+}
+
+export function setHeatmap(
+  map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
+) {
+  setImage(map, HEAT, canvas, corners, heatOpacity)
+  // Its green fill would tint the colours.
+  map.setPaintProperty('gh-search-fill', 'fill-opacity', 0)
+}
+
 export function removeHeatmap(map: maplibregl.Map) {
   if (!map.getSource(HEAT)) return
-  map.removeLayer(HEAT)
-  map.removeSource(HEAT)
+  removeImage(map, HEAT)
   map.setPaintProperty('gh-search-fill', 'fill-opacity', SEARCH_FILL_OPACITY)
 }
 
 export function setHeatmapOpacity(map: maplibregl.Map, opacity: number) {
   heatOpacity = opacity
-  if (map.getLayer(HEAT)) map.setPaintProperty(HEAT, 'raster-opacity', opacity)
+  setImageOpacity(map, HEAT, opacity)
+}
+
+export function setGround(
+  map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
+) {
+  setImage(map, GROUND, canvas, corners, groundOpacity)
+}
+
+export const removeGround = (map: maplibregl.Map) => removeImage(map, GROUND)
+
+export function setGroundOpacity(map: maplibregl.Map, opacity: number) {
+  groundOpacity = opacity
+  setImageOpacity(map, GROUND, opacity)
 }
 
 // Its own source: MapLibre advises against sharing one with the 3D terrain.

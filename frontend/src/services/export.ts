@@ -1,7 +1,9 @@
 /** GPX and GeoJSON files, created in the browser. */
 
+import { answerOf, answerText, pointSummary } from './answer'
 import type { AreaResult, PointView, ViewSummary } from './api'
 import type { Goal } from './quality'
+import type { View } from './skyline'
 import { goalScore } from './spots'
 
 export interface ExportSpot {
@@ -9,6 +11,7 @@ export interface ExportSpot {
   lng: number
   lat: number
   properties: ViewSummary
+  answer?: string // of a single point, in words
 }
 
 export function areaSpots(result: AreaResult, ranked: number[]): ExportSpot[] {
@@ -19,9 +22,13 @@ export function areaSpots(result: AreaResult, ranked: number[]): ExportSpot[] {
   })
 }
 
-export function pointSpot(result: PointView): ExportSpot {
+/** A point result as the cone shows it. */
+export function pointSpot(result: PointView, view: View, goal: Goal): ExportSpot {
   const [lng, lat] = result.observer
-  return { name: 'Viewpoint', lng, lat, properties: result.summary }
+  return {
+    name: 'Viewpoint', lng, lat, properties: pointSummary(result, view),
+    answer: answerText(answerOf(result, view, goal)),
+  }
 }
 
 function description(p: ViewSummary, goal: Goal, radiusKm: number): string {
@@ -43,7 +50,7 @@ export function toGpx(spots: ExportSpot[], goal: Goal, radiusKm: number): string
       `  <wpt lat="${spot.lat.toFixed(6)}" lon="${spot.lng.toFixed(6)}">`,
       ...(spot.properties.ground_m === null ? [] : [`    <ele>${spot.properties.ground_m}</ele>`]),
       `    <name>${escapeXml(spot.name)}</name>`,
-      `    <desc>${escapeXml(description(spot.properties, goal, radiusKm))}</desc>`,
+      `    <desc>${escapeXml(spot.answer ?? description(spot.properties, goal, radiusKm))}</desc>`,
       '  </wpt>',
     ]
     return lines.join('\n')
@@ -64,7 +71,11 @@ export function toGeoJson(spots: ExportSpot[]): string {
     features: spots.map((spot) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [spot.lng, spot.lat] },
-      properties: { name: spot.name, ...spot.properties },
+      properties: {
+        name: spot.name,
+        ...(spot.answer && { answer: spot.answer }),
+        ...spot.properties,
+      },
     })),
   })
 }

@@ -64,7 +64,7 @@ def _units(values: np.ndarray, unit: float) -> np.ndarray:
     return np.minimum(np.rint(values / unit), 65535)
 
 
-def _kinds(model: TerrainModel, x: float, y: float, grid_az_rad: np.ndarray,
+def kinds(model: TerrainModel, x: float, y: float, grid_az_rad: np.ndarray,
            result: HorizonResult) -> np.ndarray:
     """What the highest point of each ray is. Only the near grid has obstacles."""
     near = model.surface
@@ -97,19 +97,23 @@ def encode(layers: dict, row: int, model: TerrainModel, x: float, y: float,
     early = result.checked_m < min(MIN_CHECKED_M, horizon_m)
     layers["angle"][row] = encode_angle(result.angle_deg, early)
     layers["blocker"][row] = _units(result.blocker_m, 10.0)
-    layers["kind"][row] = _kinds(model, x, y, grid_az_rad, result)
+    layers["kind"][row] = kinds(model, x, y, grid_az_rad, result)
     layers["checked"][row] = _units(result.checked_m, 10.0)
     layers["farthest"][row] = _units(result.view_m, 10.0)
     layers["visible"][row] = _units(result.visible_m * _SECTOR_KM2, 0.001)
 
 
-def view_rays(azimuth: float, fov: float) -> np.ndarray:
-    """The rays inside a view, clockwise from its left edge."""
+def view_rays(azimuth: float, fov: float, step: float = STEP_DEG) -> np.ndarray:
+    """The rays inside a view, clockwise from its left edge.
+
+    Ray ``k`` points to ``k * step`` degrees.
+    """
+    rays = round(360.0 / step)
     if fov >= 360.0:
-        return np.arange(RAYS)
-    first = math.ceil((azimuth - fov / 2.0) / STEP_DEG - 1e-9)
-    last = math.floor((azimuth + fov / 2.0) / STEP_DEG + 1e-9)
-    return np.arange(first, last + 1) % RAYS
+        return np.arange(rays)
+    first = math.ceil((azimuth - fov / 2.0) / step - 1e-9)
+    last = math.floor((azimuth + fov / 2.0) / step + 1e-9)
+    return np.arange(first, last + 1) % rays
 
 
 def rate(row: dict, azimuth: float, fov: float, target_altitude_deg: float,

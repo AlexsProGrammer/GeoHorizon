@@ -4,7 +4,7 @@ import type { Feature, Polygon } from 'geojson'
 import type { AreaSearchRequest, PointRequest, ServerLimits } from './api'
 import { estimateGridPointCount, selfIntersects } from './geometry'
 
-/** The cone. In an area result it is applied in the browser, without a calculation. */
+/** The cone. A result has all directions, so it is applied in the browser. */
 export interface ConeSettings {
   azimuth: number
   fov: number
@@ -19,7 +19,6 @@ export interface CalculationSettings {
   observerHeight: number
   treeHeight: number
   buildingHeight: number
-  displaySpacingM: number
   gridStepM: number
   skipBuildingsWater: boolean
   skipDenseForest: boolean
@@ -28,12 +27,9 @@ export interface CalculationSettings {
 
 export type Settings = ConeSettings & CalculationSettings
 
-/**
- * What decides whether a result is outdated. A point view still needs the cone
- * for that; an area result has all directions.
- */
+/** What decides whether a result is outdated: a result has all directions. */
 export function calculationKey(request: PointRequest | AreaSearchRequest | null): string {
-  if (!request || !('search_area' in request)) return JSON.stringify(request)
+  if (!request) return JSON.stringify(request)
   const { azimuth: _a, fov: _f, target_altitude_deg: _t, ...calculation } = request
   return JSON.stringify(calculation)
 }
@@ -74,7 +70,7 @@ export function buildRequest(input: RequestInput): PointRequest | AreaSearchRequ
   }
   if (!input.observer) return null
   const [lng, lat] = input.observer
-  return { ...common, lng, lat, display_spacing_m: input.displaySpacingM }
+  return { ...common, lng, lat }
 }
 
 /** Why the server would refuse the area, or ``null``. */

@@ -1,0 +1,13 @@
+# HTTPS with a certificate authority of its own, for a home network or VPN only.
+{
+	# Nothing is installed into the container, and port 80 is not used.
+	skip_install_trust
+	auto_https disable_redirects
+	# Phones send no server name when the address is a number.
+	default_sni {$HTTPS_HOST}
+}
+
+https://{$HTTPS_HOST} {
+	tls internal
+	reverse_proxy frontend:8080
+}

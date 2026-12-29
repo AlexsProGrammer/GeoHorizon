@@ -4,6 +4,7 @@ import type { PointView } from '../services/api'
 import { answerOf, farthestPoint } from '../services/answer'
 import { destinationPoint } from '../services/geometry'
 import { QUALITY, qualityOfScore } from '../services/quality'
+import PeakList from './PeakList'
 
 /** The answer in words: how good the place is, and what is in the way. */
 export default function AnswerHeader({ result }: { result: PointView }) {
@@ -55,6 +56,7 @@ export default function AnswerHeader({ result }: { result: PointView }) {
         ))}
       </dl>
       <p className="mt-1 text-zinc-500">{answer.relief}.</p>
+      <PeakList key={result.observer.join()} result={result} />
       {groundError && (
         <p className="font-semibold text-red-600">
           The visible ground could not be loaded ({groundError}). Calculate again.

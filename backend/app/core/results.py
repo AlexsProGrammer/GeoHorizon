@@ -14,11 +14,14 @@ from app.engine import ENGINE_VERSION
 
 log = logging.getLogger(__name__)
 
+# Raise when a result gets other fields: older ones are then not used again.
+RESULT_VERSION = 1
+
 
 def request_key(kind: str, params: dict, versions: list[str]) -> str:
     """Equal for requests that must have equal results."""
     content = json.dumps(
-        [kind, params, sorted(versions), ENGINE_VERSION], sort_keys=True, separators=(",", ":")
+        [kind, params, sorted(versions), ENGINE_VERSION, RESULT_VERSION], sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(content.encode()).hexdigest()
 

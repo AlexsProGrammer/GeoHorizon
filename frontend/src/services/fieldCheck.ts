@@ -5,11 +5,13 @@ import type { PointView } from './api'
 import type { Goal } from './quality'
 import type { View } from './skyline'
 
-const cell = (text: string) => text.replace(/\|/g, '\\|')
+// One line per cell, or the table breaks.
+const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|')
 
 export function fieldCheckRow(
   result: PointView, view: View, goal: Goal,
   moment?: string, // when the sun or moon crosses the skyline, to compare on site
+  visit: { type?: string; seen?: string } = {}, // of a favourite that was visited
 ): string {
   const { observer, meta } = result
   const summary = pointSummary(result, view)
@@ -28,7 +30,8 @@ export function fieldCheckRow(
   ].join(' ')
   // #, type, position, direction, seen, answer, match, explanation
   const columns = [
-    '', '', `${lat.toFixed(5)}, ${lng.toFixed(5)}`, `${view.azimuth}° (${view.fov}°)`, '', answer, '', '',
+    '', visit.type ?? '', `${lat.toFixed(5)}, ${lng.toFixed(5)}`, `${view.azimuth}° (${view.fov}°)`,
+    visit.seen ?? '', answer, '', '',
   ]
   return `| ${columns.map(cell).join(' | ')} |`
 }

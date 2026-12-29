@@ -7,13 +7,16 @@ import {
   fetchResult,
   startAreaSearch,
   startPointView,
+  startSightSearch,
   type AnalysisResult,
   type AreaSearchRequest,
   type DatasetInfo,
   type JobRecord,
   type JobState,
   type PointRequest,
+  type PointView,
   type ServerLimits,
+  type SightRequest,
   type Warning,
 } from '../services/api'
 import { isoDay, type Planet, type SkyGoal } from '../services/aim'
@@ -28,7 +31,9 @@ import {
   calculationKey,
   SCORING_END,
   SCORING_START,
+  type SearchMode,
   type Settings,
+  type SharedTarget,
 } from '../services/request'
 import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
 import type { SharedView } from '../services/share'
@@ -36,7 +41,8 @@ import type { Ground } from '../services/ground'
 import type { FarMeasure, PaletteName } from '../services/heatmap'
 import { LAYER_NAMES, LAYER_TYPES, RAYS, type LayerName, type Layers, type View } from '../services/skyline'
 
-export type SearchMode = 'point' | 'area'
+export type { SearchMode }
+export const MODES: SearchMode[] = ['point', 'area', 'sight']
 
 export interface HoverInfo {
   x: number
@@ -119,7 +125,7 @@ const SKY_KEYS = ['skyGoal', 'skyBody', 'skyDate', 'skyTime'] as const
 /** What ``reset`` removed, to bring it back. */
 type ResetCopy = Pick<
   MapState,
-  'observer' | 'searchPolygon' | 'draftVertices' | 'estimatedPointCount' | 'runs'
+  'observer' | 'searchPolygon' | 'draftVertices' | 'estimatedPointCount' | 'runs' | 'sightTarget'
 >
 
 export interface MapState extends Settings, DisplaySettings {
@@ -128,13 +134,17 @@ export interface MapState extends Settings, DisplaySettings {
   searchPolygon: Feature<Polygon> | null
   draftVertices: [number, number][]
   estimatedPointCount: number
+  sightTarget: SharedTarget | null
+  sightHeight: number // of the target above its ground
+  sightSelected: number | null // index of the position of a sight result
+  cameFrom: 'area' | 'sight' | null // the result a checked spot was picked from
 
   datasets: DatasetInfo[]
   datasetsLoaded: boolean // true once the server has answered
   dataset: string | null
   limits: ServerLimits
 
-  runs: Record<SearchMode, Run> // both can calculate at the same time
+  runs: Record<SearchMode, Run> // all can calculate at the same time
   legendVisibility: QualityVisibility
 
   highlight: number | null // feature index of the hovered spot
@@ -180,8 +190,13 @@ export interface MapState extends Settings, DisplaySettings {
   select: (index: number | null) => void
   /** The layers of the area result that are not there yet. */
   loadLayers: (names?: LayerName[]) => Promise<void>
-  /** Calculate a spot of the area result as a single point. */
-  checkSpot: (lng: number, lat: number) => Promise<void>
+  /** Calculate a spot of a result as a single point, turned to ''azimuth''. */
+  checkSpot: (lng: number, lat: number, azimuth?: number) => Promise<void>
+  setSightTarget: (target: SharedTarget | null) => void
+  setSightHeight: (metres: number) => void
+  selectSight: (index: number | null) => void
+  /** From where can the position of this result be seen? */
+  lookBack: (result: PointView) => void
   openView: (view: Partial<SharedView>) => void
   setHighlight: (index: number | null) => void
   focusOn: (center: [number, number]) => void
@@ -260,7 +275,7 @@ export const useMapStore = create<MapState>((set, get) => {
   const loading = new Set<string>()
 
   const modeOf = (taskId: string) =>
-    (['point', 'area'] as const).find((mode) => get().runs[mode].taskId === taskId)
+    MODES.find((mode) => get().runs[mode].taskId === taskId)
 
   /** Stop the job of a mode on the server, if it still runs. */
   function stopJob(mode: SearchMode) {
@@ -294,13 +309,17 @@ export const useMapStore = create<MapState>((set, get) => {
     searchPolygon: null,
     draftVertices: [],
     estimatedPointCount: 0,
+    sightTarget: null,
+    sightHeight: 0,
+    sightSelected: null,
+    cameFrom: null,
 
     datasets: [],
     datasetsLoaded: false,
     dataset: null,
     limits: { max_area_points: 50_000, max_area_side_m: 40_000 },
 
-    runs: { point: NEW_RUN, area: NEW_RUN },
+    runs: { point: NEW_RUN, area: NEW_RUN, sight: NEW_RUN },
     legendVisibility: { green: true, yellow: true, red: true, grey: true },
     highlight: null,
     focus: null,
@@ -357,15 +376,35 @@ export const useMapStore = create<MapState>((set, get) => {
       })
     },
 
-    checkSpot: async (lng, lat) => {
+    setSightTarget: (sightTarget) => set({ sightTarget, undo: null, notice: null }),
+    setSightHeight: (sightHeight) => set({ sightHeight }),
+    selectSight: (sightSelected) => set({ sightSelected }),
+    lookBack: (result) => {
+      const [lng, lat] = result.observer
+      set({
+        sightTarget: { lng, lat, summit: false },
+        sightHeight: result.meta.settings.observer_height,
+      })
+      get().setSearchMode('sight')
+    },
+
+    checkSpot: async (lng, lat, azimuth) => {
+      const from = get().searchMode
+      if (from !== 'point') set({ cameFrom: from })
       get().setSearchMode('point')
+      if (azimuth !== undefined) get().set({ azimuth, panoramicMode: false })
       set({ observer: [lng, lat], focus: { center: [lng, lat] } })
       await get().calculate()
     },
 
-    openView: ({ searchMode, vertices, dataset, observer, ...settings }) => {
+    openView: ({
+      searchMode, vertices, dataset, observer, sightTarget, sightHeight, ...settings
+    }) => {
       set({ undo: null })
       if (searchMode) get().setSearchMode(searchMode)
+      if (sightTarget) {
+        set({ sightTarget, sightHeight: sightHeight ?? 0, focus: { center: [sightTarget.lng, sightTarget.lat] } })
+      }
       get().set(settings)
       if (dataset) set({ dataset })
       if (observer) set({ observer, focus: { center: observer } })
@@ -499,7 +538,9 @@ export const useMapStore = create<MapState>((set, get) => {
         const submitted =
           mode === 'area'
             ? await startAreaSearch(request as AreaSearchRequest)
-            : await startPointView(request as PointRequest)
+            : mode === 'sight'
+              ? await startSightSearch(request as SightRequest)
+              : await startPointView(request as PointRequest)
         if (replaced()) {
           await cancelJob(submitted.task_id).catch(() => {})
           return
@@ -531,7 +572,7 @@ export const useMapStore = create<MapState>((set, get) => {
       if (!mode) return
       const { jobState, scoringSince } = get().runs[mode]
       if (jobState && FINAL_STATES.has(jobState)) return
-      const scoring = mode === 'area' && record.state === 'RUNNING' &&
+      const scoring = mode !== 'point' && record.state === 'RUNNING' &&
         record.progress >= SCORING_START && record.progress < SCORING_END
       patch(mode, {
         workerMissing: record.state === 'QUEUED' && record.worker_available === false,
@@ -576,6 +617,7 @@ export const useMapStore = create<MapState>((set, get) => {
           set({ selected: null, editingArea: false })
           void get().loadLayers(['angle'])
         }
+        if (mode === 'sight') set({ sightSelected: null, editingArea: false })
         // These point into the result that was just replaced.
         if (mode === get().searchMode) set({ highlight: null, ...NO_CHART_DIRECTION })
       } catch (error) {
@@ -588,8 +630,12 @@ export const useMapStore = create<MapState>((set, get) => {
     dismissJob: () => patch(get().searchMode, NO_JOB),
 
     reset: () => {
-      const { observer, searchPolygon, draftVertices, estimatedPointCount, runs } = get()
-      const undo = { observer, searchPolygon, draftVertices, estimatedPointCount, runs }
+      const {
+        observer, searchPolygon, draftVertices, estimatedPointCount, runs, sightTarget,
+      } = get()
+      const undo = {
+        observer, searchPolygon, draftVertices, estimatedPointCount, runs, sightTarget,
+      }
       const emptied = (mode: SearchMode): Run => {
         stopJob(mode)
         // The count goes on, so that late answers are still recognised.
@@ -601,7 +647,9 @@ export const useMapStore = create<MapState>((set, get) => {
         searchPolygon: null,
         draftVertices: [],
         estimatedPointCount: 0,
-        runs: { point: emptied('point'), area: emptied('area') },
+        runs: { point: emptied('point'), area: emptied('area'), sight: emptied('sight') },
+        sightTarget: null,
+        sightSelected: null,
         selected: null,
         editingArea: false,
         highlight: null,
@@ -621,9 +669,10 @@ export const useMapStore = create<MapState>((set, get) => {
           ? { ...saved, jobState: 'CANCELLED', step: 'Cancelled', submission }
           : { ...saved, submission }
       }
-      set({ ...undo, runs: { point: restored('point'), area: restored('area') }, undo: null })
+      const runs = { point: restored('point'), area: restored('area'), sight: restored('sight') }
+      set({ ...undo, runs, undo: null })
       // A result that was on its way when the reset came.
-      for (const mode of ['point', 'area'] as const) {
+      for (const mode of MODES) {
         const { jobState, pendingKey } = get().runs[mode]
         if (jobState === 'SUCCESS' && pendingKey !== null) void get().loadResult(mode)
       }

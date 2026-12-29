@@ -15,3 +15,13 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 )
+
+// Lets the app open without a connection. Only over HTTPS or on localhost.
+if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js').then(async () => {
+    const worker = (await navigator.serviceWorker.ready).active
+    // What this first visit loaded before the worker could see it.
+    const loaded = performance.getEntriesByType('resource').map((entry) => entry.name)
+    worker?.postMessage([location.pathname, ...loaded])
+  }).catch(() => {})
+}

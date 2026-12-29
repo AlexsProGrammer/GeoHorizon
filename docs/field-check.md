@@ -17,6 +17,10 @@ the app's answer. Paste it below and fill in the rest.
 
 The OpenStreetMap extract must cover the place, otherwise the app sees no trees or buildings.
 
+A favourite of one place also records this: under the pencil next to it, “I was here” takes the date
+and what you really saw. “Rows for the field check” below the favourites then gives rows with the
+app's answer for all of them.
+
 ## Places
 
 Settings unless noted: target altitude 2°, check distance 100 km, observer height 1.8 m,

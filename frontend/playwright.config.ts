@@ -6,7 +6,8 @@ const PORT = 4173
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,
-  use: { baseURL: `http://localhost:${PORT}` },
+  // Its requests would get past the mocked server; only its own test allows it.
+  use: { baseURL: `http://localhost:${PORT}`, serviceWorkers: 'block' },
   projects: [
     {
       name: 'chromium',

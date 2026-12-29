@@ -3,10 +3,11 @@ import { useMapStore, type SearchMode } from '../store/useMapStore'
 import { fetchJob } from '../services/api'
 import { trackJob } from '../services/jobTracker'
 
-/** Follow the jobs of both modes, also of the one that is not shown. */
+/** Follow the jobs of all modes, also of those that are not shown. */
 export function useTaskWebSocket() {
   useFollow('point')
   useFollow('area')
+  useFollow('sight')
 }
 
 function useFollow(mode: SearchMode) {

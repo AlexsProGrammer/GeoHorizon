@@ -32,6 +32,8 @@ import { useHeatmap } from './map/useHeatmap'
 import { useHover } from './map/useHover'
 import { useMap } from './map/useMap'
 import { useNightMap } from './map/useNightMap'
+import { usePlaceMarkers } from './map/usePlaceMarkers'
+import { useSightMap } from './map/useSightMap'
 import { useSkyLines } from './map/useSkyLines'
 import { useRotateHandle, useSpotMarkers } from './map/useViewMarkers'
 
@@ -43,6 +45,8 @@ export default function MapView() {
   useSpotMarkers(map)
   useAreaEditing(map)
   const range = useHeatmap(map)
+  useSightMap(map)
+  usePlaceMarkers(map)
   useGround(map)
   useSkyLines(map)
   const area = useLiveArea()
@@ -74,7 +78,9 @@ export default function MapView() {
     : null
   const centre = overResult
     ? at
-    : previewCentre(searchMode, observer, searchPolygon, draftVertices)
+    // A target has no cone.
+    : searchMode === 'sight' ? null
+      : previewCentre(searchMode, observer, searchPolygon, draftVertices)
 
   // A blue fill would tint the colours of a result.
   const overImage = searchMode === 'point' && result?.type === 'PointView'
@@ -125,7 +131,7 @@ export default function MapView() {
   const showPositions = useMapStore((s) => s.showPositions)
   const drawn = result?.type === 'FeatureCollection'
     ? (showPositions ? area.result : null)
-    : result
+    : result?.type === 'Sight' ? null : result
   useEffect(() => {
     if (map) setResult(map, drawn, horizon)
   }, [map, drawn, horizon])
@@ -133,7 +139,9 @@ export default function MapView() {
   const goal = useMapStore((s) => s.goal)
   const minScore = useMapStore((s) => s.minScore)
   const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)
-  const resultRadiusKm = result?.meta.settings.radius_km ?? radiusKm
+  const resultRadiusKm = result && result.type !== 'Sight'
+    ? result.meta.settings.radius_km
+    : radiusKm
   useEffect(() => {
     if (!map) return
     setResultStyle(map, {
@@ -169,8 +177,10 @@ export default function MapView() {
   const incomplete = useMapStore((s) =>
     activeWarnings(s).some((w) => OBSTACLE_WARNINGS.includes(w.code)),
   )
-  const calculatedArea = result?.type === 'FeatureCollection' ? result.meta.settings.search_area : null
-  const hatched = searchMode === 'area' ? (calculatedArea ?? searchPolygon?.geometry ?? null) : null
+  const calculatedArea = result && result.type !== 'PointView'
+    ? result.meta.settings.search_area
+    : null
+  const hatched = searchMode !== 'point' ? (calculatedArea ?? searchPolygon?.geometry ?? null) : null
   useEffect(() => {
     if (!map) return
     const covered = imported.filter((d) => d.kind === 'obstacles').map((d) => d.coverage)
@@ -196,7 +206,7 @@ export default function MapView() {
     const { searchMode, observer, searchPolygon } = useMapStore.getState()
     if (searchMode === 'point' && observer && pointInCoverage(...observer, coverage.coverage)) {
       map.jumpTo({ center: observer, zoom: 13 })
-    } else if (searchMode === 'area' && searchPolygon) {
+    } else if (searchMode !== 'point' && searchPolygon) {
       const ring = searchPolygon.geometry.coordinates[0] as [number, number][]
       const bounds = ring.reduce((b, v) => b.extend(v), new maplibregl.LngLatBounds(ring[0], ring[0]))
       map.fitBounds(bounds, { padding: 48, duration: 0 })
@@ -228,7 +238,7 @@ export default function MapView() {
           {Math.round(range[1] * 100)}%). Green does not mean good.
         </p>
       )}
-      {searchMode === 'area' && <AreaBar map={map} />}
+      {searchMode !== 'point' && <AreaBar map={map} />}
     </div>
   )
 }

@@ -6,6 +6,8 @@ import SharePanel from '../SharePanel'
 import AdvancedSettings from './AdvancedSettings'
 import { Group } from './controls'
 import DirectionSection from './DirectionSection'
+import PhoneControls from './PhoneControls'
+import SightSection from './SightSection'
 import GoalSection from './GoalSection'
 import ModeTabs from './ModeTabs'
 
@@ -13,12 +15,20 @@ import ModeTabs from './ModeTabs'
 export default function SettingsContent() {
   const hasResult = useMapStore((s) => currentRun(s).result !== null)
   const observer = useMapStore((s) => (s.searchMode === 'point' ? s.observer : null))
+  const sight = useMapStore((s) => s.searchMode === 'sight')
 
   return (
     <div className="flex flex-col gap-4">
       <ModeTabs />
-      <GoalSection />
-      <DirectionSection />
+      <PhoneControls />
+      {sight ? (
+        <SightSection />
+      ) : (
+        <>
+          <GoalSection />
+          <DirectionSection />
+        </>
+      )}
       {observer && (
         <p className="flex items-center gap-1.5 text-sm text-zinc-600">
           <MapPin size={16} className="text-zinc-500" />
@@ -26,7 +36,7 @@ export default function SettingsContent() {
         </p>
       )}
       <AdvancedSettings />
-      {hasResult && <Legend />}
+      {hasResult && !sight && <Legend />}
       <Group title="Share and favourites">
         <SharePanel />
       </Group>

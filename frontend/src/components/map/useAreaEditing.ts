@@ -15,7 +15,7 @@ export function useAreaEditing(map: maplibregl.Map | null) {
   const polygon = useMapStore((s) => s.searchPolygon)
   const active = useMapStore(
     (s) =>
-      s.searchMode === 'area' &&
+      s.searchMode !== 'point' &&
       // Over a result, dragging moves the map unless editing was asked for.
       (s.editingArea || currentRun(s).result === null),
   )

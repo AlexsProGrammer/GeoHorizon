@@ -69,6 +69,7 @@ const RESPONSES: Record<string, unknown> = {
   '/api/viewshed/elevation': { elevation: 500 },
   '/api/ingest/scan': { files: [] },
   '/api/ingest/datasets': { datasets: [] },
+  '/api/favourites': { favourites: [] },
 }
 
 export async function mockServer(page: Page) {

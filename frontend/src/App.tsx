@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import BottomPanel from './components/BottomPanel'
 import BottomSheet from './components/BottomSheet'
+import CompareBar from './components/CompareBar'
 import FirstStart from './components/FirstStart'
 import Sidebar from './components/Sidebar'
 import MapView from './components/MapView'
@@ -10,6 +11,7 @@ import SearchBox from './components/SearchBox'
 import { FollowSky } from './hooks/useSky'
 import { useIsPhone } from './hooks/useMediaQuery'
 import { useTaskWebSocket } from './hooks/useTaskWebSocket'
+import { keepResults, restoreResults } from './services/offline'
 import { decodeView } from './services/share'
 import { isBusy, useDataStore } from './store/useDataStore'
 import { useMapStore } from './store/useMapStore'
@@ -18,7 +20,19 @@ const IMPORT_POLL_MS = 2000
 
 /** Load the datasets, open the view of a shared link, and follow running imports. */
 function useStartup() {
-  useEffect(() => void useMapStore.getState().loadDatasets(), [])
+  useEffect(() => {
+    let stop = () => {}
+    void (async () => {
+      await useMapStore.getState().loadDatasets()
+      // Without the server, what was calculated last can still be read.
+      if (!useMapStore.getState().datasetsLoaded && await restoreResults()) {
+        useMapStore.getState().showNotice(
+          'No connection to the server. These are your last results; new calculations need it.')
+      }
+      stop = keepResults()
+    })()
+    return () => stop()
+  }, [])
 
   useEffect(() => {
     const open = () => {
@@ -58,6 +72,7 @@ export default function App() {
             <SearchBox />
             <ProgressBar />
             <ResultNotices />
+            <CompareBar />
           </div>
           <FirstStart />
         </div>

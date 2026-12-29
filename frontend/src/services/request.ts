@@ -1,7 +1,7 @@
 /** Turns the current settings into an API request, and checks the area limits. */
 
 import type { Feature, Polygon } from 'geojson'
-import type { AreaSearchRequest, PointRequest, ServerLimits } from './api'
+import type { AreaSearchRequest, PointRequest, ServerLimits, SightRequest } from './api'
 import { estimateGridPointCount, selfIntersects } from './geometry'
 
 /** The cone. A result has all directions, so it is applied in the browser. */
@@ -27,9 +27,21 @@ export interface CalculationSettings {
 
 export type Settings = ConeSettings & CalculationSettings
 
+export type SearchMode = 'point' | 'area' | 'sight'
+
+/** What "See a target" looks for. */
+export interface SharedTarget {
+  lng: number
+  lat: number
+  summit: boolean // a named peak
+  name?: string
+}
+
 /** What decides whether a result is outdated: a result has all directions. */
-export function calculationKey(request: PointRequest | AreaSearchRequest | null): string {
-  if (!request) return JSON.stringify(request)
+export function calculationKey(
+  request: PointRequest | AreaSearchRequest | SightRequest | null,
+): string {
+  if (!request || 'target' in request) return JSON.stringify(request)
   const { azimuth: _a, fov: _f, target_altitude_deg: _t, ...calculation } = request
   return JSON.stringify(calculation)
 }
@@ -37,15 +49,37 @@ export function calculationKey(request: PointRequest | AreaSearchRequest | null)
 export const CROSSING_OUTLINE = 'The outline of the area crosses itself. Move or remove a corner.'
 
 export interface RequestInput extends Settings {
-  searchMode: 'point' | 'area'
+  searchMode: SearchMode
+  sightTarget?: SharedTarget | null
+  sightHeight?: number
   dataset: string | null
   observer: [number, number] | null // lng, lat
   searchPolygon: Feature<Polygon> | null
 }
 
-/** ``null`` while the dataset, position or area is missing. */
-export function buildRequest(input: RequestInput): PointRequest | AreaSearchRequest | null {
+/** ``null`` while the dataset, position, area or target is missing. */
+export function buildRequest(
+  input: RequestInput,
+): PointRequest | AreaSearchRequest | SightRequest | null {
   if (!input.dataset) return null
+  if (input.searchMode === 'sight') {
+    const { searchPolygon, sightTarget } = input
+    if (!searchPolygon || !sightTarget) return null
+    return {
+      dataset: input.dataset,
+      search_area: searchPolygon.geometry,
+      grid_step_m: input.gridStepM,
+      skip_buildings_water: input.skipBuildingsWater,
+      skip_dense_forest: input.skipDenseForest,
+      max_path_distance_m: input.maxPathDistanceM,
+      target: { lng: sightTarget.lng, lat: sightTarget.lat },
+      target_height: input.sightHeight ?? 0,
+      summit: sightTarget.summit,
+      observer_height: input.observerHeight,
+      tree_height: input.treeHeight,
+      building_height: input.buildingHeight,
+    }
+  }
   const common = {
     dataset: input.dataset,
     azimuth: input.azimuth,

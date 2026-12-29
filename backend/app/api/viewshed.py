@@ -13,12 +13,12 @@ import redis
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from geoalchemy2.shape import to_shape
-from pyproj import Transformer
+from pyproj import Geod, Transformer
 from shapely.geometry import Point, mapping, shape
 from shapely.ops import transform as shp_transform
 from sqlalchemy import select, text
 
-from app.api.schemas import AreaSearchRequest, PointRequest
+from app.api.schemas import AreaSearchRequest, PointRequest, SightRequest
 from app.core import jobs, settings
 from app.core.db import SessionLocal
 from app.core.results import delete_result, layer_path, request_key, result_path
@@ -28,11 +28,14 @@ from app.engine.skyline import LAYERS
 from app.engine.terrain_tiles import render_terrain_tile
 from app.models.gis import Dataset, data_versions
 from app.worker import celery_app
-from app.worker.viewshed_tasks import GROUND_LAYER, run_area_search, run_point_view
+from app.worker.viewshed_tasks import GROUND_LAYER, run_area_search, run_point_view, run_sight_search
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/viewshed", tags=["viewshed"])
+
+# As far as the check distance of the other requests may reach.
+MAX_SIGHT_M = 200_000.0
 
 # Endpoints are plain ``def``: they read files, so they run in the thread pool.
 
@@ -128,6 +131,35 @@ def area_search(payload: AreaSearchRequest):
         warnings = coverage_warnings(session, area)
         versions = data_versions(session)
     return _submit("area", run_area_search, payload.model_dump(), versions, warnings)
+
+
+def _farthest_m(area, target: Point) -> float:
+    """Distance from the target to the farthest corner of the area."""
+    lngs, lats = zip(*area.exterior.coords)
+    geodesic = Geod(ellps="WGS84")
+    _, _, distances = geodesic.inv(
+        [target.x] * len(lngs), [target.y] * len(lats), lngs, lats
+    )
+    return max(distances)
+
+
+@router.post("/sight", status_code=202)
+def sight_search(payload: SightRequest):
+    area = shape(payload.search_area)
+    target = Point(payload.target.lng, payload.target.lat)
+    with SessionLocal() as session:
+        dataset = _dataset(session, payload.dataset)
+        if not to_shape(dataset.coverage).intersects(area):
+            raise _invalid("The search area is outside the elevation data.")
+        _check_area(dataset, area, payload.grid_step_m)
+        usable = [dataset] + [row for row in _elevation_datasets(session) if row.role == "far"]
+        if not any(to_shape(row.coverage).intersects(target) for row in usable):
+            raise _invalid("The target is outside the elevation data.")
+        if _farthest_m(area, target) > MAX_SIGHT_M:
+            raise _invalid(f"The target is more than {MAX_SIGHT_M / 1000:.0f} km away.")
+        warnings = coverage_warnings(session, area)
+        versions = data_versions(session)
+    return _submit("sight", run_sight_search, payload.model_dump(), versions, warnings)
 
 
 def _job(job_id: UUID) -> dict:

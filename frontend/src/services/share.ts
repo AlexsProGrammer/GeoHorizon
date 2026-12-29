@@ -1,8 +1,8 @@
-/** Settings and position in a link, and favourites in the browser. */
+/** Settings and position in a link. */
 
 import { PLANETS, SKY_GOAL_KINDS, type Planet, type SkyGoal } from './aim'
 import type { Goal } from './quality'
-import type { Settings } from './request'
+import type { SearchMode, SharedTarget, Settings } from './request'
 
 /** Limits of the inputs; values from a link are kept inside them. */
 export const RANGES = {
@@ -26,11 +26,13 @@ const KEYS: Record<NumberSetting, string> = {
 }
 
 export interface SharedView extends Settings {
-  searchMode: 'point' | 'area'
+  searchMode: SearchMode
   goal: Goal
   dataset: string | null
   observer: [number, number] | null // lng, lat
   vertices: [number, number][] | null // corners of the search area
+  sightTarget?: SharedTarget | null // of "See a target"
+  sightHeight?: number // above its ground
   skyGoal: SkyGoal | null
   skyBody: Planet // of the planet goal
   skyDate: string // 'YYYY-MM-DD'
@@ -39,6 +41,7 @@ export interface SharedView extends Settings {
 }
 
 const MAX_VERTICES = 500
+const MAX_TARGET_HEIGHT = 500
 
 const position = ([lng, lat]: [number, number]) => `${lat.toFixed(5)},${lng.toFixed(5)}`
 
@@ -68,7 +71,13 @@ export function encodeView(view: SharedView): string {
     if (view.skyTurned) params.set('turned', '1')
   }
   if (view.searchMode === 'point' && view.observer) params.set('p', position(view.observer))
-  if (view.searchMode === 'area' && view.vertices) {
+  if (view.searchMode === 'sight' && view.sightTarget) {
+    params.set('tp', position([view.sightTarget.lng, view.sightTarget.lat]))
+    params.set('ta', String(view.sightHeight ?? 0))
+    if (view.sightTarget.summit) params.set('sm', '1')
+    if (view.sightTarget.name) params.set('tn', view.sightTarget.name)
+  }
+  if (view.searchMode !== 'point' && view.vertices) {
     params.set('a', view.vertices.map(position).join(';'))
   }
   return params.toString()
@@ -78,7 +87,7 @@ export function encodeView(view: SharedView): string {
 export function decodeView(hash: string): Partial<SharedView> | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''))
   const mode = params.get('m')
-  if (mode !== 'point' && mode !== 'area') return null
+  if (mode !== 'point' && mode !== 'area' && mode !== 'sight') return null
 
   const view: Partial<SharedView> = { searchMode: mode }
   for (const [name, key] of Object.entries(KEYS)) {
@@ -105,6 +114,15 @@ export function decodeView(hash: string): Partial<SharedView> | null {
   const time = params.get('time') ?? ''
   if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) view.skyTime = time
   view.observer = parsePosition(params.get('p') ?? '') ?? undefined
+  const target = parsePosition(params.get('tp') ?? '')
+  if (target) {
+    const [lng, lat] = target
+    const name = params.get('tn')?.slice(0, 100)
+    view.sightTarget = { lng, lat, summit: params.get('sm') === '1', ...(name && { name }) }
+    const height = Number(params.get('ta'))
+    view.sightHeight = Number.isFinite(height)
+      ? Math.min(MAX_TARGET_HEIGHT, Math.max(0, height)) : 0
+  }
   const corners = (params.get('a') ?? '').split(';').slice(0, MAX_VERTICES).map(parsePosition)
   if (corners.length >= 3 && corners.every((c) => c !== null)) {
     view.vertices = corners as [number, number][]
@@ -127,7 +145,7 @@ export function mapLink([lng, lat]: [number, number], touch: boolean) {
       }
 }
 
-// ---- Favourites ------------------------------------------------------------
+// ---- Favourites of older versions, kept in this browser ----------------------
 
 export interface Favourite {
   name: string
@@ -135,7 +153,7 @@ export interface Favourite {
 }
 
 const STORAGE_KEY = 'geohorizon.favourites'
-type Store = Pick<Storage, 'getItem' | 'setItem'>
+type Store = Pick<Storage, 'getItem'>
 
 export function loadFavourites(store: Store): Favourite[] {
   try {
@@ -146,13 +164,3 @@ export function loadFavourites(store: Store): Favourite[] {
     return []
   }
 }
-
-/** A favourite with the same name is replaced. */
-export function saveFavourites(store: Store, list: Favourite[]) {
-  store.setItem(STORAGE_KEY, JSON.stringify(list))
-}
-
-export const addFavourite = (list: Favourite[], favourite: Favourite) => [
-  ...list.filter((f) => f.name !== favourite.name),
-  favourite,
-]

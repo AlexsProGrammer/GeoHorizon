@@ -7,6 +7,7 @@ import {
   chartModel, describeHorizon, gripAt, normalise, turnedTo, widthTo, windowParts,
   type ChartModel, type Grip,
 } from '../services/chart'
+import { LABEL_ROWS, peakText, placeLabels } from '../services/peaks'
 import { copyPicture } from '../services/picture'
 import { QUALITY } from '../services/quality'
 import { RANGES } from '../services/share'
@@ -24,6 +25,7 @@ const LABEL_PX = 12
 const KIND_FILL = ['#a1a1aa', '#8d7f72', '#4d7c4f', '#64748b'] // nothing, terrain, green, building
 const EARLY_FROM_KM = 10
 const SHADES = 5
+const LABEL_ROW_PX = 12 // one row of peak names above the plot
 const CLICK_PX = 3
 const BIG_STEP_DEG = 10
 const CURSORS: Record<Grip, string> = {
@@ -90,6 +92,15 @@ export default function HorizonChart({ result }: { result: PointView }) {
   /** Offset of the left edge of a ray. */
   const rayOffset = (entry: HorizonEntry) => normalise(entry.azimuth - model.left - RAY_STEP / 2)
   const shown = horizon.filter((entry) => rayOffset(entry) < model.span)
+  const names = placeLabels(result.peaks ?? [], {
+    x: (towards) => {
+      const offset = normalise(towards - model.left)
+      return offset < model.span ? x(offset) : null
+    },
+    width,
+  })
+  // Room above the plot, only when there are names to put there.
+  const headroom = names.length ? LABEL_ROWS * LABEL_ROW_PX : 0
 
   const at = (deg: number) => horizon[Math.round(normalise(deg) / RAY_STEP) % horizon.length]
   const picked = azimuth === null ? null : at(azimuth)
@@ -97,7 +108,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
   const pointer = (e: PointerEvent) => {
     const box = svg.current!.getBoundingClientRect()
     const px = e.clientX - box.left
-    const py = e.clientY - box.top
+    const py = e.clientY - box.top - headroom
     const offset = Math.min(model.span, Math.max(0, (px - LEFT) / pxPerDeg))
     const grip = py <= PLOT_BOTTOM && px >= LEFT
       ? gripAt(model, view, offset, pxPerDeg, py - y(view.target))
@@ -223,7 +234,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
         <svg
           ref={svg}
           width="100%"
-          height={HEIGHT}
+          height={HEIGHT + headroom}
           role="img"
           aria-label={summary}
           className="touch-none select-none"
@@ -243,6 +254,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
               <line x1="0" y1="0" x2="0" y2="6" stroke="var(--color-zinc-500, #71717a)" strokeWidth="2" />
             </pattern>
           </defs>
+          <g transform={`translate(0 ${headroom})`}>
 
           {KIND_FILL.map((fill, kind) => (
             <path key={fill} d={columns(shown.filter((h) => h.kind === kind))} fill={fill} />
@@ -304,6 +316,23 @@ export default function HorizonChart({ result }: { result: PointView }) {
               y1={TOP} y2={STRIP_Y + STRIP_HEIGHT} stroke="var(--color-zinc-900, #18181b)"
               strokeWidth={pinned ? 2 : 1} />
           )}
+
+          {names.map(({ peak, x: at, row, anchor }) => {
+            const base = row * LABEL_ROW_PX - headroom + 9
+            return (
+              <g key={`${peak.lng} ${peak.lat}`} data-peak>
+                <title>{peakText(peak)}</title>
+                <line x1={at} x2={at} y1={base + 3}
+                  y2={y(Math.min(model.yMax, peak.angle_deg))}
+                  stroke="var(--color-zinc-500, #71717a)" strokeWidth="0.75" />
+                <text x={at} y={base} textAnchor={anchor} fontSize="10"
+                  fill="var(--color-zinc-800, #27272a)">
+                  {peak.name}
+                </text>
+              </g>
+            )
+          })}
+          </g>
         </svg>
       </div>
       <SkyControls sky={sky} />

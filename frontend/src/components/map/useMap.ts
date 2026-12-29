@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { Protocol } from 'pmtiles'
 import { loadMapStyle } from '../../services/mapStyle'
+import { currentPhoneFeatures } from '../../services/phone'
 import { useMapStore } from '../../store/useMapStore'
 import { addOverlays } from './layers'
 import { nightStart } from './useNightMap'
@@ -35,6 +36,14 @@ export function useMap(container: RefObject<HTMLDivElement>): maplibregl.Map | n
         map = created
         start.remember(created)
         created.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+        // Browsers only tell the position over HTTPS or on localhost.
+        if (currentPhoneFeatures().location) {
+          created.addControl(new maplibregl.GeolocateControl({
+            positionOptions: { enableHighAccuracy: true },
+            trackUserLocation: true,
+            showAccuracyCircle: true,
+          }), 'top-right')
+        }
         created.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
         created.on('load', () => {
           addOverlays(created)

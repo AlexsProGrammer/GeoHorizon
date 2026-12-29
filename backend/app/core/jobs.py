@@ -116,7 +116,7 @@ def active_imports() -> bool:
 def calculation_running() -> bool:
     records = (current(name.removeprefix("job:")) for name in client.scan_iter("job:*"))
     return any(
-        job is not None and job["state"] == JobState.RUNNING and job["kind"] in ("point", "area")
+        job is not None and job["state"] == JobState.RUNNING and job["kind"] in ("point", "area", "sight")
         for job in records
     )
 

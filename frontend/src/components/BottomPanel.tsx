@@ -5,6 +5,8 @@ import { pointSummary } from '../services/answer'
 import type { PointView } from '../services/api'
 import { download, pointSpot, toGeoJson, toGpx } from '../services/export'
 import AnswerHeader from './AnswerHeader'
+import CompareButton from './CompareButton'
+import SightPanel from './SightPanel'
 import FieldCheckButton from './FieldCheckButton'
 import HorizonChart from './HorizonChart'
 import MapLink from './MapLink'
@@ -14,6 +16,10 @@ import ResultsPanel, { buttonClass } from './ResultsPanel'
 export function resultHeadline(state: MapState): string | null {
   const { result } = currentRun(state)
   if (!result) return null
+  if (result.type === 'Sight') {
+    const seen = result.states.filter((s) => s < 2).length
+    return `${seen.toLocaleString()} of ${result.meta.count.toLocaleString()} positions see it`
+  }
   if (result.type !== 'PointView') return `${result.meta.count.toLocaleString()} positions`
   const summary = pointSummary(result, viewOfCone(state))
   if (state.goal === 'far') {
@@ -28,7 +34,9 @@ export function resultHeadline(state: MapState): string | null {
 export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
   const result = useMapStore((s) => currentRun(s).result)
   const searchMode = useMapStore((s) => s.searchMode)
-  const hasAreaResult = useMapStore((s) => Boolean(s.runs.area.result))
+  // The list a checked spot came from.
+  const from = useMapStore((s) =>
+    s.cameFrom && s.runs[s.cameFrom].result ? s.cameFrom : null)
   const headline = useMapStore(resultHeadline)
   const goal = useMapStore((s) => s.goal)
   const setSearchMode = useMapStore((s) => s.setSearchMode)
@@ -37,14 +45,14 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
   // Read on demand: the cone as it is when the button is pressed.
   const spotOf = (shown: PointView) =>
     pointSpot(shown, viewOfCone(useMapStore.getState()), goal)
-  const back = searchMode === 'point' && hasAreaResult
+  const back = searchMode === 'point' ? from : null
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 py-1.5 empty:hidden">
         {back && (
           <button className={`${buttonClass} flex items-center gap-1`}
-            onClick={() => setSearchMode('area')}>
+            onClick={() => setSearchMode(back)}>
             <ArrowLeft size={12} /> Back to results
           </button>
         )}
@@ -67,10 +75,21 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
                   GeoJSON
                 </button>
                 <MapLink position={result.observer} />
+                <CompareButton pick={{
+                  label: `${result.observer[1].toFixed(4)}, ${result.observer[0].toFixed(4)}`,
+                  lng: result.observer[0], lat: result.observer[1],
+                  pathM: result.path_distance_m,
+                }} />
+                <button className={buttonClass}
+                  onClick={() => useMapStore.getState().lookBack(result)}>
+                  Look the other way
+                </button>
                 <FieldCheckButton key={result.observer.join()} result={result} />
               </div>
               <HorizonChart key={result.observer.join()} result={result} />
             </>
+          ) : result.type === 'Sight' ? (
+            <SightPanel result={result} />
           ) : (
             <ResultsPanel />
           )}
@@ -84,7 +103,8 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
 export default function BottomPanel() {
   const shown = useMapStore(
     (s) =>
-      currentRun(s).result !== null || (s.searchMode === 'point' && s.runs.area.result !== null),
+      currentRun(s).result !== null ||
+      (s.searchMode === 'point' && s.cameFrom !== null && s.runs[s.cameFrom].result !== null),
   )
   const [open, setOpen] = useState(true)
   const selected = useMapStore((s) => s.selected)

@@ -6,6 +6,7 @@ import { QUALITY, qualityOfScore } from '../services/quality'
 import { angleOf, RAYS, STEP_DEG, viewRays, type Layers, type View } from '../services/skyline'
 import { treeHeightRange } from '../services/spots'
 import { useMapStore } from '../store/useMapStore'
+import CompareButton from './CompareButton'
 import MapLink from './MapLink'
 import MiniSkyline from './MiniSkyline'
 import { buttonClass } from './ResultsPanel'
@@ -114,6 +115,9 @@ export default function PositionCard({ result, index, layers, view }: {
           onClick={bestDirection}>
           Best direction here
         </button>
+        <CompareButton pick={{
+          label: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lng, lat, pathM: p.path_distance_m,
+        }} />
         <MapLink position={[lng, lat]} className="flex items-center" />
       </div>
     </section>

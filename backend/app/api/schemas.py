@@ -38,7 +38,7 @@ class PointRequest(_ViewRequest):
     display_spacing_m: Annotated[float, Field(ge=5, le=1000)] = 25.0
 
 
-class AreaSearchRequest(_ViewRequest):
+class _SearchArea(BaseModel):
     search_area: dict  # GeoJSON Polygon (WGS84)
     grid_step_m: Annotated[float, Field(ge=5, le=1000)] = 50.0
     skip_buildings_water: bool = True
@@ -69,3 +69,28 @@ class AreaSearchRequest(_ViewRequest):
         if not polygon.is_valid:
             raise ValueError(f"The search area is not a valid polygon: {explain_validity(polygon)}")
         return value
+
+
+class AreaSearchRequest(_ViewRequest, _SearchArea):
+    pass
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    lat: Annotated[float, Field(ge=-90, le=90)]
+    lng: Annotated[float, Field(ge=-180, le=180)]
+
+
+class SightRequest(_SearchArea):
+    """From which positions of an area can the target be seen?"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    dataset: Annotated[str, Field(max_length=255, pattern=r"^[^/\\:\x00]+$")]
+    target: Target
+    target_height: Annotated[float, Field(ge=0, le=500)] = 0.0  # above its ground
+    summit: bool = False  # a named peak: the highest ground around it counts
+    observer_height: Annotated[float, Field(ge=0, le=500)] = 1.8
+    tree_height: Annotated[float, Field(ge=0, le=100)] = 25.0
+    building_height: Annotated[float, Field(ge=0, le=100)] = 15.0

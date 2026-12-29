@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useMemo } from 'react'
 import { useMapStore } from '../store/useMapStore'
 import type { ViewSummary } from '../services/api'
-import { download, areaSpots, toGeoJson, toGpx } from '../services/export'
+import { download, areaSpots, toGeoJson, toGpx, type ExportSpot } from '../services/export'
 import { explainBadResult, hasFewGreen } from '../services/explain'
 import type { FarMeasure } from '../services/heatmap'
 import { QUALITY, qualityOfScore, type Goal } from '../services/quality'
 import { useRankedArea } from '../hooks/useLiveArea'
 import { useIsPhone } from '../hooks/useMediaQuery'
 import { goalScore, reachesGreen, treeHeightRange } from '../services/spots'
+import { CompareCheck } from './CompareButton'
 import MapLink from './MapLink'
 import PositionCard from './PositionCard'
 import { Group, selectClass } from './sidebar/controls'
@@ -94,6 +95,10 @@ function Filters() {
     </Group>
   )
 }
+
+const pickOf = (spot: ExportSpot) => ({
+  label: spot.name, lng: spot.lng, lat: spot.lat, pathM: spot.properties.path_distance_m,
+})
 
 /** A spot this open or less is only the least blocked one. */
 const isWeak = (score: number | null, goal: Goal) =>
@@ -196,12 +201,15 @@ export default function ResultsPanel() {
                 className={`rounded-lg border border-zinc-200 p-2 text-xs ${
                   isWeak(scores[rank], goal) ? 'text-zinc-500' : ''
                 }`}>
+                <span className="flex items-center gap-2">
+                <CompareCheck label={`Compare spot ${rank + 1}`} pick={pickOf(spot)} />
                 <button onClick={() => show(ranked[rank], [spot.lng, spot.lat])}
                   className="flex w-full items-center gap-2 text-left font-semibold">
                   <span>{rank + 1}.</span>
                   <Score p={spot.properties} score={scores[rank]} goal={goal} measure={measure} />
                   <span className="ml-auto text-emerald-700 underline">Show on map</span>
                 </button>
+                </span>
                 <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-3 text-zinc-600">
                   {details(spot.properties).map(([label, value]) => (
                     <Fragment key={label}>
@@ -225,6 +233,7 @@ export default function ResultsPanel() {
             <table className="w-full text-left text-xs">
               <thead className="text-zinc-500">
                 <tr>
+                  <th className="py-1 pr-2 font-medium"><span className="sr-only">Compare</span></th>
                   <th className="py-1 pr-2 font-medium">#</th>
                   <th className="pr-2 font-medium">{goal === 'far' ? 'View' : 'Open'}</th>
                   {details(spots[0].properties).map(([label]) => (
@@ -246,6 +255,9 @@ export default function ResultsPanel() {
                         highlight === index ? 'bg-emerald-50' : ''
                       } ${isWeak(scores[rank], goal) ? 'text-zinc-500' : ''}`}
                     >
+                      <td className="py-1 pr-2" onClick={(e) => e.stopPropagation()}>
+                        <CompareCheck label={`Compare spot ${rank + 1}`} pick={pickOf(spot)} />
+                      </td>
                       <td className="py-1 pr-2">
                         <button
                           aria-label={`Show spot ${rank + 1} on the map`}

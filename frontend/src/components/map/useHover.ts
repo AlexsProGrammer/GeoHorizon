@@ -5,6 +5,7 @@ import { liveHorizon } from '../../services/answer'
 import { groundTooltip } from '../../services/ground'
 import { bearingDeg, nearestHorizonEntry } from '../../services/geometry'
 import { areaDotLines, arcLines } from '../../services/hover'
+import { nearestSight, sightText } from '../../services/sight'
 import { liveResult, nearestPosition } from '../../services/skyline'
 import { currentRun, useMapStore, type HoverInfo } from '../../store/useMapStore'
 import { LAYERS } from './layers'
@@ -51,6 +52,10 @@ function resultLines(map: maplibregl.Map, e: maplibregl.MapMouseEvent): string[]
     if (at === null) return []
     const live = liveResult(result, state.runs.area.layers, state.settled) ?? result
     return areaDotLines(live.features[at].properties)
+  }
+  if (result?.type === 'Sight') {
+    const at = nearestSight(result, e.lngLat.lng, e.lngLat.lat)
+    return at === null ? [] : [sightText(result.states[at], result.missed_m[at])]
   }
   if (result?.type !== 'PointView') return []
   const { lng, lat } = e.lngLat

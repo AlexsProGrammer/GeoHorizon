@@ -92,6 +92,7 @@ def data(tmp_path, monkeypatch, redis_server):
     monkeypatch.setattr(
         viewshed_tasks, "load_access", lambda *_: Access(nothing, nothing, False, [])
     )
+    monkeypatch.setattr(viewshed_tasks, "load_peaks", lambda *_: ([], False))
     monkeypatch.setattr(terrain_model, "fetch_obstacles", lambda *_: (empty, empty))
     monkeypatch.setattr(terrain_model, "coverage_warnings", lambda *_: [])
     monkeypatch.setattr(celery_app.conf, "task_always_eager", True)
@@ -108,7 +109,7 @@ def client(data):
 def queued(monkeypatch):
     """Collect submitted tasks instead of running them."""
     calls = []
-    for task in (viewshed.run_area_search, viewshed.run_point_view):
+    for task in (viewshed.run_area_search, viewshed.run_point_view, viewshed.run_sight_search):
         monkeypatch.setattr(task, "apply_async", lambda **kwargs: calls.append(kwargs))
     return calls
 

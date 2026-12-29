@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.11.0] - Unreleased
+Compare, peaks and outdoor use (audit 2 plan 10).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. The new table for
+  favourites is created automatically; nothing has to be imported or prepared again.
+- Stored point results are calculated again the next time you ask, so that they include peaks.
+- Favourites now live on the server. The app offers to copy the ones of each browser there; the old
+  ones stay in the browser.
+- Using a phone outdoors is optional and needs HTTPS in the production setup: see the README,
+  “HTTPS”. Without it nothing changes.
+- API: new `/favourites` and `POST /viewshed/sight`. A point result also has `peaks`,
+  `path_distance_m` and `meta.peaks_limited`.
+
+### Added
+- Favourites on the server, the same on every device in your network: with a note, stars on the map,
+  and “I was here” with the date and what you really saw. These give rows for the field check.
+  There is no login, so everyone in the network sees and can change them.
+- Compare 2 or 3 spots from the list, the map or the favourites: their skylines in one chart, and a
+  table with open share, highest obstacle, visible ground, farthest point, sunset time and path
+  distance.
+- Names of the peaks you can see, with distance and direction, in the answer, the skyline chart and
+  on the map.
+- A third mode, “See a target”: pick a peak or a point and an area, and see from where there is a
+  free line to it, and by how many metres it is missed elsewhere. “Look the other way” below a point
+  result starts it with that point as the target.
+- Outdoors, over HTTPS: your location on the map, “Check where I am”, and “Point the phone” to set
+  the direction with the compass.
+- The last results stay readable without a connection to the server, and over HTTPS the app also
+  opens without one.
+- Optional `https` service in the production setup (Caddy with its own certificate authority).
+
+### Changed
+- New dependency: `geomagnetism` 0.2.0 (Apache-2.0) with the World Magnetic Model 2025, which works
+  offline and is only loaded when the compass is used.
+
 ## [0.10.0] - Unreleased
 Sun, moon, planets and night mode (audit 2 plan 09).
 

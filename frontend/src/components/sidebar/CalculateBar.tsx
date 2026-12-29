@@ -31,13 +31,18 @@ export default function CalculateBar() {
     return () => clearTimeout(timer)
   }, [undo, forgetUndo])
 
-  const area = searchMode === 'area'
+  const area = searchMode !== 'point'
+  const sight = searchMode === 'sight'
+  const hasTarget = useMapStore((s) => s.sightTarget !== null)
   const crossing = useMapStore((s) => selfIntersects(s.draftVertices, false))
   const limitError = area
     ? crossing ? CROSSING_OUTLINE : areaLimitError(searchPolygon, gridStepM, limits)
     : null
-  const expected = limitError ? null : expectedSeconds(points, limits.rays_per_s)
-  const hint = area
+  // One line per position is far faster than the speed measured for all directions.
+  const expected = limitError || sight ? null : expectedSeconds(points, limits.rays_per_s)
+  const hint = sight && !hasTarget
+    ? 'Choose a target: click it on the map or search for a peak.'
+    : area
     ? searchPolygon
       ? `≈ ${points.toLocaleString()} positions${
           expected === null ? '' : `, about ${formatDuration(expected)}`

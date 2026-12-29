@@ -1,4 +1,4 @@
-import { Crosshair, Map as MapIcon } from 'lucide-react'
+import { Crosshair, Eye, Map as MapIcon } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { useMapStore, type SearchMode } from '../../store/useMapStore'
 import { isRunning } from '../../services/jobTracker'
@@ -7,6 +7,7 @@ import { segmentClass } from './controls'
 const MODES = [
   { mode: 'point', label: 'One place', Icon: Crosshair },
   { mode: 'area', label: 'Find places', Icon: MapIcon },
+  { mode: 'sight', label: 'See a target', Icon: Eye },
 ] as const
 
 export default function ModeTabs() {
@@ -20,11 +21,11 @@ export default function ModeTabs() {
     )
 
   return (
-    <div className="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1">
+    <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1">
       {MODES.map(({ mode, label, Icon }) => (
         <button key={mode} aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)}
-          className={segmentClass(searchMode === mode)}>
-          <Icon size={15} /> {label} {tabProgress(mode)}
+          className={`${segmentClass(searchMode === mode)} flex-col !gap-0.5 !text-xs`}>
+          <span className="flex items-center gap-1"><Icon size={15} /> {tabProgress(mode)}</span>{label}
         </button>
       ))}
     </div>

@@ -1,9 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import uuid4
 
 from geoalchemy2 import Geometry
 from geoalchemy2.shape import from_shape
-from sqlalchemy import BigInteger, DateTime, Float, Integer, String, func, select
+from sqlalchemy import BigInteger, Date, DateTime, Float, Integer, String, func, select
 from sqlalchemy.dialects.postgresql import JSONB, REAL, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -97,6 +97,23 @@ class HeightOverride(Base):
     osm_type: Mapped[str] = mapped_column(String, primary_key=True)
     osm_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     height: Mapped[float] = mapped_column(REAL, nullable=False)
+
+
+class Favourite(Base):
+    """A view somebody kept, shared by everyone who uses this server."""
+
+    __tablename__ = "favourites"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    view: Mapped[str] = mapped_column(String, nullable=False)  # as in a link
+    geom = mapped_column(Geometry("POINT", srid=4326, spatial_index=False), nullable=True)
+    note: Mapped[str | None] = mapped_column(String, nullable=True)
+    visited_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    seen: Mapped[str | None] = mapped_column(String, nullable=True)  # open | partly | blocked
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 def override_versions(session) -> list[str]:

@@ -1,4 +1,5 @@
 import type { FeatureCollection, MultiPolygon, Point, Polygon } from 'geojson'
+import type { ServerFavourite } from './favourites'
 
 export interface DatasetInfo {
   filename: string
@@ -39,6 +40,26 @@ export interface AreaSearchRequest extends ViewRequest {
   skip_buildings_water: boolean
   skip_dense_forest: boolean
   max_path_distance_m: number | null
+}
+
+export interface SightTarget {
+  lat: number
+  lng: number
+}
+
+export interface SightRequest {
+  dataset: string
+  search_area: Polygon
+  grid_step_m: number
+  skip_buildings_water: boolean
+  skip_dense_forest: boolean
+  max_path_distance_m: number | null
+  target: SightTarget
+  target_height: number // above its ground
+  summit: boolean // a named peak
+  observer_height: number
+  tree_height: number
+  building_height: number
 }
 
 export interface Warning {
@@ -113,6 +134,34 @@ export interface GroundMeta {
   metres_per_pixel: number
 }
 
+/** A named peak around a point. ``visible`` is ``null`` where the data ends before it. */
+export interface Peak {
+  name: string
+  height_m: number
+  lng: number
+  lat: number
+  azimuth: number
+  distance_km: number
+  angle_deg: number
+  visible: boolean | null
+}
+
+/** From which positions of an area the target is seen; one entry per position. */
+export interface SightResult {
+  type: 'Sight'
+  target: SightTarget & { ground_m: number; height_m: number }
+  cells: number[] // row * columns + column of the grid, row 0 in the north
+  states: number[] // 0 visible, 1 barely, 2 hidden, 3 unknown
+  missed_m: (number | null)[] // how far below the line of sight the target stays
+  meta: {
+    settings: SightRequest
+    count: number
+    skipped: Record<string, number>
+    warnings: Warning[]
+    grid: AreaGrid
+  }
+}
+
 export interface PointView {
   type: 'PointView'
   observer: [number, number]
@@ -121,23 +170,26 @@ export interface PointView {
   relief_m: number // ground above the average within 1 km
   summary: ViewSummary
   horizon: HorizonEntry[]
+  peaks?: Peak[] // not in results from before 0.11
+  path_distance_m?: number | null
   samples: FeatureCollection<Point> // empty unless a request asks for dots
   meta: {
     settings: PointRequest
     count: number
     display_spacing_m: number // widened when there would be too many dots
+    peaks_limited?: boolean // no OpenStreetMap file covers part of the check distance
     warnings: Warning[]
     ground: GroundMeta
   }
 }
 
-export type AnalysisResult = AreaResult | PointView
+export type AnalysisResult = AreaResult | PointView | SightResult
 
 export type JobState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE' | 'CANCELLED'
 
 export interface JobRecord {
   id: string
-  kind: 'point' | 'area' | 'import' | 'prepare'
+  kind: 'point' | 'area' | 'sight' | 'import' | 'prepare'
   state: JobState
   progress: number
   step: string
@@ -202,6 +254,9 @@ export const startPointView = (params: PointRequest) => post<Submitted>('/viewsh
 
 export const startAreaSearch = (params: AreaSearchRequest) =>
   post<Submitted>('/viewshed/area-search', params)
+
+export const startSightSearch = (params: SightRequest) =>
+  post<Submitted>('/viewshed/sight', params)
 
 export const fetchResult = (taskId: string) =>
   request<AnalysisResult>(`/viewshed/result/${taskId}`)
@@ -295,3 +350,34 @@ export const removeHeight = (osmType: string, osmId: number) =>
 /** Absolute, because MapLibre loads vector tiles in a worker. */
 export const obstacleTileUrl = (version: string) =>
   `${location.origin}${API_BASE}/viewshed/obstacles/{z}/{x}/{y}.pbf?v=${encodeURIComponent(version)}`
+
+// ---- Favourites ------------------------------------------------------------
+
+export type Seen = 'open' | 'partly' | 'blocked'
+
+export interface FavouriteChange {
+  name?: string
+  view?: string
+  note?: string | null
+  visited_on?: string | null // 'YYYY-MM-DD'
+  seen?: Seen | null
+}
+
+const json = <T>(method: string, path: string, body?: object) =>
+  request<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body),
+  })
+
+export const fetchFavourites = () =>
+  request<{ favourites: ServerFavourite[] }>('/favourites')
+
+export const addServerFavourite = (favourite: { name: string; view: string }) =>
+  json<ServerFavourite>('POST', '/favourites', favourite)
+
+export const changeFavourite = (id: number, change: FavouriteChange) =>
+  json<ServerFavourite>('PATCH', `/favourites/${id}`, change)
+
+export const deleteFavourite = (id: number) =>
+  json<{ deleted: number }>('DELETE', `/favourites/${id}`)

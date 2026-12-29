@@ -37,9 +37,10 @@ def _compile_kernels(**_):
     if set(celery_app.amqp.queues.consume_from) == {settings.IMPORT_QUEUE}:
         return
     # The first Numba call takes seconds; do it before the first request.
-    from app.engine.horizon import warm_up
+    from app.engine import horizon, sight
 
-    warm_up()
+    horizon.warm_up()
+    sight.warm_up()
 
 
 def clean_up() -> None:

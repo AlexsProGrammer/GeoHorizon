@@ -7,11 +7,17 @@ import { parseCoordinates } from '../services/coordinates'
 const SEARCH_DELAY_MS = 250
 const NOT_FOUND = 'No place with this name. Try another, “47.96, 12.59” or a map link.'
 
-/** Go to a place; in "One place" it becomes the position. */
-function goTo(at: [number, number]) {
+/** Go to a place; in "One place" it becomes the position, in "See a target" the target. */
+function goTo(at: [number, number], place?: Place) {
   const state = useMapStore.getState()
   state.showNotice(null)
   if (state.searchMode === 'point') state.placeObserver(...at)
+  // A peak is always meant as the target, a town only to find the way.
+  const peak = place?.kind === 'peak'
+  if (state.searchMode === 'sight' && (peak || !state.sightTarget)) {
+    const [lng, lat] = at
+    state.setSightTarget({ lng, lat, summit: peak, ...(place && { name: place.name }) })
+  }
   state.focusOn(at)
 }
 
@@ -49,7 +55,7 @@ export default function SearchBox() {
   function pick(place: Place) {
     setText(place.name)
     setOpen(false)
-    goTo([place.lng, place.lat])
+    goTo([place.lng, place.lat], place)
   }
 
   async function search() {

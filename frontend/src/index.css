@@ -220,3 +220,35 @@ html[data-night='red'] [aria-pressed='true'] {
   outline: 1px solid #fafafa;
   outline-offset: -1px;
 }
+
+/* A favourite on the map. */
+.gh-star {
+  color: #f59e0b;
+  font-size: 1.5rem;
+  line-height: 1;
+  text-shadow: 0 0 2px #000, 0 0 2px #000;
+  cursor: pointer;
+}
+
+/* The name of a visible peak, above a small triangle at its summit. */
+.gh-peak {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #18181b;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff;
+  cursor: pointer;
+}
+
+.gh-peak::after {
+  content: '▲';
+  font-size: 0.65rem;
+  line-height: 0.8;
+}
+
+html:is([data-night='dark'], [data-night='red']) .gh-peak {
+  color: #fafafa;
+  text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 2px #000;
+}

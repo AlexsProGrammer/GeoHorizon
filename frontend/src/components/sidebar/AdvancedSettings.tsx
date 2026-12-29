@@ -18,7 +18,9 @@ export default function AdvancedSettings() {
     })),
   )
   const changed = useMapStore((state) => advancedChanged(state))
-  const area = s.searchMode === 'area'
+  const area = s.searchMode !== 'point'
+  // A target sets the distances itself, and no ground is drawn.
+  const sight = s.searchMode === 'sight'
 
   const slider = (name: NumberSetting & keyof typeof s, label: string, unit: string, help?: string) => (
     <Slider label={label} value={s[name] as number} unit={unit} {...RANGES[name]} help={help}
@@ -42,8 +44,8 @@ export default function AdvancedSettings() {
             Reset to default
           </button>
         )}
-        {slider('horizonKm', 'How far to look for mountains', 'km')}
-        {slider('radiusKm', 'How far to show the ground', 'km', area
+        {!sight && slider('horizonKm', 'How far to look for mountains', 'km')}
+        {!sight && slider('radiusKm', 'How far to show the ground', 'km', area
           ? 'Range for the view distance of each position.'
           : 'How far the map shows which ground you can see.')}
         {area && slider('gridStepM', 'Distance between positions', 'm')}

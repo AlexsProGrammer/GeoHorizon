@@ -166,9 +166,31 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # Optional, for using phones outdoors: browsers give the position and the compass
+  # only over HTTPS. Started with `--profile https`; see README, "HTTPS".
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      HTTPS_HOST: ${HTTPS_HOST:-localhost}
+    ports:
+      - "${HTTPS_PORT:-3443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Its own certificate authority. Losing it means installing it again.
+      - caddy-data:/data
+    networks:
+      - horizon-net
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
+
 networks:
   horizon-net:
     driver: bridge
 
 volumes:
   redis-data:
+  caddy-data:

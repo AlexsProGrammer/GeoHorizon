@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.10.0 · [Changelog](./CHANGELOG.md)
+Version 0.11.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -34,7 +34,15 @@ services and has no telemetry.
   Best spots say when their rating depends on an assumed tree height.
 - Rate positions by open sky or by how far you can see the landscape.
 - Skip buildings, water and dense forest, and limit the distance to a path.
-- Export spots as GPX or GeoJSON, copy a link, keep favourites.
+- Export spots as GPX or GeoJSON, or copy a link.
+- **See a target:** pick a peak or a point and an area, and see from where there is a free line to it.
+- Named peaks you can see from a place, where a `.pbf` file is imported.
+- Compare 2 or 3 spots, with their skylines in one chart.
+- Keep favourites with notes, and record what you really saw there. They are stored on the server, so
+  your phone and computer share them. **There is no login: everyone in your network sees and can
+  change them.**
+- Outdoors, over [HTTPS](#https-for-phones-outdoors): see where you are, check that spot, and point
+  the phone to set the direction.
 - On a phone the settings and results are in a panel at the bottom; a long press sets the position.
 
 Everything stays on your computer, with one exception: on a computer without touch, “Open in
@@ -83,6 +91,10 @@ If these two have different colours, there is no score.
 - “Free above” goes up to 45°, so a planet higher than that is rated at 45°.
 - In red mode, the date and list pop-ups of the browser itself are dark, but not red.
 - Weather, haze and clouds are not considered.
+- At most 30 peaks are listed for a place, only within the check distance and where a `.pbf` file is
+  imported. “See a target” reaches at most 200 km.
+- The phone compass is often a few degrees off, more near metal.
+- Without a connection you can read the last results, not calculate new ones.
 - Accuracy depends on the elevation data.
 - Buildings and vegetation more than 15 km away are ignored; only the terrain counts there.
 - Access rights are not checked: a good spot may be private land.
@@ -130,6 +142,34 @@ It uses the same `data/` folder as the development setup, so **stop one before s
 
 If `up` reports that `preflight` failed:
 `docker compose --env-file .env -f docker/docker-compose.prod.yml logs preflight`.
+
+### HTTPS, for phones outdoors
+
+Browsers only give the location and the compass to pages loaded over HTTPS. An optional service of
+the production setup adds it, with a certificate authority of its own.
+
+> **For your home network or a VPN only.** The app has no login. Do not forward the port in your
+> router or otherwise open it to the internet. To reach it on the way, use a VPN into your home
+> network.
+
+1. In `.env`, set `HTTPS_HOST` to the address or name your phone uses for the computer, for example
+   `192.168.1.20` (give the computer a fixed address in your router).
+2. Start with the profile:
+   ```bash
+   dc="docker compose --env-file .env -f docker/docker-compose.prod.yml --profile https"
+   $dc up --build -d
+   $dc cp https:/data/caddy/pki/authorities/local/root.crt geohorizon-root.crt
+   ```
+3. Send `geohorizon-root.crt` to the phone and install it:
+   - **Android:** Settings → search for “CA certificate” (usually under Security → Encryption &
+     credentials → Install a certificate) → pick the file. Chrome then trusts it.
+   - **iPhone and iPad:** open the file (AirDrop or mail), then Settings → General → VPN & Device
+     Management → install the profile. Then General → About → Certificate Trust Settings → switch it
+     on. Without this second step Safari still refuses it.
+4. Open `https://<HTTPS_HOST>:3443`.
+
+The authority is kept in a Docker volume. If you delete it (`down -v`), install the new certificate
+again. Use `--profile https` with `down` as well.
 
 ### Switching from the development setup
 
@@ -403,6 +443,16 @@ is the dot spacing used. Listed spots of an area also have `score_range`, the
 lowest and highest score with trees of unknown height 5 m lower and higher. Results are kept in
 `data/results/` for 7 days.
 
+A point result also lists `peaks` (`name`, `height_m`, `lng`, `lat`, `azimuth`, `distance_km`,
+`angle_deg`, `visible`: `null` beyond the checked distance), `path_distance_m` and
+`meta.peaks_limited` (the terrain reaches farther than the imported peaks).
+
+`POST /viewshed/sight` answers “from where can this be seen”. It takes `dataset`, `search_area`,
+`grid_step_m`, the skip options, the three heights, `target` (`{ "lat", "lng" }`), `target_height`
+(above the ground, 0–500 m) and `summit` (use the highest ground within 100 m). The result has the
+type `Sight`: per grid `cells` a `states` value (0 visible, 1 barely, 2 hidden, 3 unknown) and
+`missed_m`. The target must be inside the elevation data and at most 200 km from the area.
+
 An area search always stores the full 360° skyline of every position, one ray every 2°. Direction,
 width and target altitude only decide how it is rated; the listed best spots are calculated again
 every 0.5°. `GET /viewshed/result/{task_id}/layers/{layer}` returns one array of
@@ -420,6 +470,15 @@ positions × 180 little-endian values, in the order of `features`; ray `k` point
 
 Skylines are also kept in `data/processed/skylines/`, so a later search only calculates new
 positions. A new import, another height, check distance or landscape radius starts afresh.
+
+### Favourites
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /favourites` | `favourites` (`id`, `name`, `view` (the text of a link), `lng`, `lat`, `note`, `visited_on`, `seen`, `created_at`) |
+| `POST /favourites` | `{ "name", "view", "note" }`: 201, or 200 if the same name and view exist; 409 above 500 |
+| `PATCH /favourites/{id}` | Changes `name`, `view`, `note`, `visited_on` or `seen` (`open`, `partly`, `blocked`) |
+| `DELETE /favourites/{id}` | Removes it |
 
 ### Map data
 
@@ -445,6 +504,8 @@ Set in `.env` (see `.env.example`). Recreate the containers (`up -d`) after a ch
 | `RESULT_MAX_AGE_DAYS` | Age after which result files are deleted (default 7) |
 | `SKYLINE_CACHE_GB` | Disk space for stored skylines; the longest unused are deleted first (default 5) |
 | `FRONTEND_PORT` | Production: published port (default 3002) |
+| `HTTPS_HOST` | Production with `--profile https`: address or name phones use (default `localhost`) |
+| `HTTPS_PORT` | Production: published HTTPS port (default 3443) |
 | `APP_UID`, `APP_GID` | Production: user that owns `data/` (default 1000) |
 | `WORKER_MEMORY_LIMIT` | Production: memory limit of the calculation worker (default 8g) |
 | `IMPORTER_MEMORY_LIMIT` | Production: memory limit of the import worker (default 8g) |
@@ -463,7 +524,7 @@ backend/app/
 backend/tests/
 frontend/src/
   components/  store/  services/  hooks/
-docker/      Dockerfiles, both compose files, nginx.conf
+docker/      Dockerfiles, both compose files, nginx.conf, Caddyfile
 data/        your files, results and database (not in git)
 ```
 

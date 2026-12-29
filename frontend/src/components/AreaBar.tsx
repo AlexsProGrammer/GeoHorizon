@@ -12,6 +12,7 @@ export default function AreaBar({ map }: { map: MapLibre | null }) {
   const corners = useMapStore((s) => s.draftVertices.length)
   const hasResult = useMapStore((s) => currentRun(s).result !== null)
   const editing = useMapStore((s) => s.editingArea)
+  const needsTarget = useMapStore((s) => s.searchMode === 'sight' && s.sightTarget === null)
   const { finishArea, clearArea, undoDraftVertex, setArea, setEditingArea } = useMapStore.getState()
   // The shortcuts replace the area, so not while a result is only being read.
   const drawing = !polygon || !hasResult || editing
@@ -45,7 +46,9 @@ export default function AreaBar({ map }: { map: MapLibre | null }) {
   return (
     <div className="absolute bottom-6 left-1/2 z-10 flex w-max max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-2 shadow-lg max-md:bottom-14">
       <span className="text-xs text-zinc-600">
-        {polygon
+        {needsTarget
+          ? 'Click the map on the target'
+          : polygon
           ? !hasResult
             ? 'Area set: adjust or click Calculate'
             : editing

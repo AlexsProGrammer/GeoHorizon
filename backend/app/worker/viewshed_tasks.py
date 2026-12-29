@@ -10,7 +10,7 @@ import time
 from typing import Callable
 
 import numpy as np
-from pyproj import Transformer
+from pyproj import Geod, Transformer
 from shapely.geometry import Point, shape
 from shapely.ops import transform as shp_transform
 
@@ -23,7 +23,7 @@ from app.core.results import (
     write_layers,
     write_result,
 )
-from app.engine.access import filter_positions, load_access
+from app.engine.access import filter_positions, load_access, path_distances
 from app.engine.area_search import (
     SearchCancelled,
     grid_frame,
@@ -33,6 +33,8 @@ from app.engine.area_search import (
     trace_skylines,
 )
 from app.engine.ground_image import ground_layer
+from app.engine.peaks import find_peaks, load_peaks
+from app.engine.sight import sight_search, target_ground
 from app.engine.ranking import best_spots
 from app.engine.horizon import to_wgs84, ground_height
 from app.engine.prepared import VEGETATION_UNKNOWN
@@ -267,6 +269,23 @@ def _area_search(job_id: str, params: dict) -> dict:
     }
 
 
+def _add_peaks(model: TerrainModel, x: float, y: float, params: dict, result: dict) -> None:
+    """Named peaks, and how far the next path is, for comparing places."""
+    with SessionLocal() as session:
+        peaks, limited = load_peaks(
+            session, params["lng"], params["lat"], params["horizon_km"] * 1000.0
+        )
+        access = load_access(
+            session, Point(params["lng"], params["lat"]).buffer(1e-5), model.crs
+        )
+    result["peaks"] = find_peaks(
+        model, x, y, params["observer_height"], peaks, params["horizon_km"] * 1000.0
+    )
+    result["meta"]["peaks_limited"] = limited
+    distance = float(path_distances(access.ways, np.array([[x, y]]))[0])
+    result["path_distance_m"] = None if np.isnan(distance) else round(distance)
+
+
 def _point_view(job_id: str, params: dict) -> dict:
     model = _load_terrain(job_id, params, Point(params["lng"], params["lat"]))
     _check_cancelled(job_id)
@@ -276,6 +295,7 @@ def _point_view(job_id: str, params: dict) -> dict:
     jobs.update(job_id, 75, "Drawing the visible ground")
     to_dem = Transformer.from_crs("EPSG:4326", model.crs, always_xy=True)
     x, y = to_dem.transform(params["lng"], params["lat"])
+    _add_peaks(model, x, y, params, result)
     png, result["meta"]["ground"] = ground_layer(
         model, x, y, params["observer_height"], params["radius_km"] * 1000.0
     )
@@ -284,6 +304,66 @@ def _point_view(job_id: str, params: dict) -> dict:
     # Before the result file, so that a finished job is always complete.
     write_image(job_id, GROUND_LAYER, png)
     return result
+
+
+def _sight_search(job_id: str, params: dict) -> dict:
+    area = shape(params["search_area"])
+    lng, lat = params["target"]["lng"], params["target"]["lat"]
+    # The terrain has to reach the target from every position.
+    _, _, distances = Geod(ellps="WGS84").inv(
+        [lng] * len(area.exterior.coords), [lat] * len(area.exterior.coords), *area.exterior.xy
+    )
+    model = _load_terrain(job_id, {**params, "horizon_km": max(distances) / 1000.0 + 1.0}, area)
+    to_dem = Transformer.from_crs("EPSG:4326", model.crs, always_xy=True)
+    projected = shp_transform(to_dem.transform, area)
+    step = params["grid_step_m"]
+    grid = sample_grid_points(projected, step)
+    _check_cancelled(job_id)
+    jobs.update(job_id, 15, "Loading paths and water")
+    with SessionLocal() as session:
+        access = load_access(session, area, model.crs)
+    points, _, skipped = filter_positions(
+        model, grid, access,
+        skip_buildings_water=params["skip_buildings_water"],
+        skip_dense_forest=params["skip_dense_forest"],
+        max_path_distance_m=params["max_path_distance_m"],
+    )
+    target = to_dem.transform(lng, lat)
+    ground = target_ground(model, *target, params["summit"])
+
+    def progress(done: int, count: int) -> None:
+        jobs.update(job_id, 20 + 75 * done // count,
+                    f"Looking from each position ({done:,} of {count:,})")
+
+    found = sight_search(
+        model, points, target,
+        observer_height=params["observer_height"],
+        target_height=params["target_height"],
+        summit=params["summit"],
+        threads=settings.VIEWSHED_THREADS,
+        on_progress=progress,
+        is_cancelled=lambda: jobs.is_cancelled(job_id),
+    )
+    features = [{"properties": {}} for _ in points]
+    _add_cells(features, points, projected, step)
+    return {
+        "type": "Sight",
+        "target": {"lng": lng, "lat": lat, "ground_m": round(ground, 1),
+                   "height_m": params["target_height"]},
+        "cells": [feature["properties"]["cell"] for feature in features],
+        "states": found.state.tolist(),
+        "missed_m": [None if m != m else round(m, 1) for m in found.missed_m.tolist()],
+        "meta": {
+            "settings": params, "count": len(points), "skipped": skipped,
+            "warnings": model.warnings + access.warnings,
+            "grid": _grid(model, projected, step),
+        },
+    }
+
+
+@celery_app.task(name="viewshed.sight_search", soft_time_limit=1800, time_limit=1860, ignore_result=True)
+def run_sight_search(job_id: str, params: dict, request: str | None = None) -> None:
+    _run(job_id, "sight", _sight_search, params, request)
 
 
 @celery_app.task(name="viewshed.area_search", soft_time_limit=1800, time_limit=1860, ignore_result=True)

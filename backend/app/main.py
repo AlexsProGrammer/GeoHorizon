@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from app.api.favourites import router as favourites_router
 from app.api.ingest import router as ingest_router
 from app.api.viewshed import router as viewshed_router
 from app.api.ws import router as ws_router
@@ -44,7 +45,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoHorizon API", version="0.10.0", lifespan=lifespan)
+app = FastAPI(title="GeoHorizon API", version="0.11.0", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError):
@@ -55,6 +56,7 @@ async def invalid_request(_: Request, error: RequestValidationError):
 
 app.mount("/tiles", StaticFiles(directory=TILES_DIR), name="tiles")
 
+app.include_router(favourites_router)
 app.include_router(ingest_router)
 app.include_router(viewshed_router)
 app.include_router(ws_router)

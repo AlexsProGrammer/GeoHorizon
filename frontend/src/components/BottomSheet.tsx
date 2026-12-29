@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { currentRun, useMapStore } from '../store/useMapStore'
+import { currentRun, MODES, useMapStore } from '../store/useMapStore'
 import { ResultContent, resultHeadline } from './BottomPanel'
 import NightSwitch from './sidebar/NightSwitch'
 import CalculateBar from './sidebar/CalculateBar'
@@ -22,7 +22,8 @@ export default function BottomSheet() {
     useShallow((s) => ({
       // A point that was checked from a list can be left again.
       hasResult:
-        currentRun(s).result !== null || (s.searchMode === 'point' && s.runs.area.result !== null),
+        currentRun(s).result !== null ||
+        (s.searchMode === 'point' && s.cameFrom !== null && s.runs[s.cameFrom].result !== null),
       headline: resultHeadline(s),
     })),
   )
@@ -31,11 +32,12 @@ export default function BottomSheet() {
   useEffect(
     () =>
       useMapStore.subscribe((state, before) => {
-        if (state.selected !== null && state.selected !== before.selected) {
+        if ((state.selected !== null && state.selected !== before.selected) ||
+          (state.sightSelected !== null && state.sightSelected !== before.sightSelected)) {
           setTab('result')
           setHeight('half')
         }
-        for (const mode of ['point', 'area'] as const) {
+        for (const mode of MODES) {
           const [run, old] = [state.runs[mode], before.runs[mode]]
           // The map should be visible while it calculates.
           if (run.submission !== old.submission && run.jobState === 'QUEUED') setHeight('closed')

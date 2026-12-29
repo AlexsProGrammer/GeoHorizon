@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type maplibregl from 'maplibre-gl'
 import { useDataStore } from '../../store/useDataStore'
+import { nearestSight } from '../../services/sight'
 import { nearestPosition } from '../../services/skyline'
 import { currentRun, useMapStore } from '../../store/useMapStore'
 import { LAYERS, OBSTACLE_LAYERS, setArea } from './layers'
@@ -8,7 +9,7 @@ import { LAYERS, OBSTACLE_LAYERS, setArea } from './layers'
 const LONG_PRESS_MS = 500
 const SLIP_PX = 10 // a finger that moves this far is dragging the map
 
-/** Map clicks: an area corner in area mode, the observer in point mode. */
+/** Map clicks: an area corner, the observer, or the target, as the mode asks. */
 export function useAreaDrawing(map: maplibregl.Map | null) {
   const searchPolygon = useMapStore((s) => s.searchPolygon)
   const draftVertices = useMapStore((s) => s.draftVertices)
@@ -17,8 +18,10 @@ export function useAreaDrawing(map: maplibregl.Map | null) {
     if (!map) return
     const place = ({ lng, lat }: maplibregl.LngLat) => {
       const state = useMapStore.getState()
-      if (state.searchMode === 'area') state.addDraftVertex([lng, lat])
-      else state.placeObserver(lng, lat)
+      if (state.searchMode === 'point') state.placeObserver(lng, lat)
+      else if (state.searchMode === 'sight' && !state.sightTarget) {
+        state.setSightTarget({ lng, lat, summit: false })
+      } else state.addDraftVertex([lng, lat])
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     let start = { x: 0, y: 0 }
@@ -28,9 +31,12 @@ export function useAreaDrawing(map: maplibregl.Map | null) {
     const selectPosition = ({ lng, lat }: maplibregl.LngLat) => {
       const state = useMapStore.getState()
       const { result } = currentRun(state)
-      if (state.searchMode !== 'area' || result?.type !== 'FeatureCollection') return false
       if (!state.searchPolygon) return false
-      state.select(nearestPosition(result, lng, lat))
+      if (state.searchMode === 'area' && result?.type === 'FeatureCollection') {
+        state.select(nearestPosition(result, lng, lat))
+      } else if (state.searchMode === 'sight' && state.sightTarget && result?.type === 'Sight') {
+        state.selectSight(nearestSight(result, lng, lat))
+      } else return false
       return true
     }
 

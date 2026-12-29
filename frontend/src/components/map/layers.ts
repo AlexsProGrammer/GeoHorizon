@@ -406,9 +406,11 @@ export function setHandleLine(map: maplibregl.Map, line: [number, number][] | nu
 }
 
 const HEAT = 'gh-heat'
+const SIGHT = 'gh-sight'
 const GROUND = 'gh-ground'
 const SEARCH_FILL_OPACITY = 0.14
 let heatOpacity = 0.7
+let sightOpacity = 0.7
 let groundOpacity = 1
 
 const padded = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>()
@@ -474,14 +476,37 @@ export function setHeatmap(
   map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
 ) {
   setImage(map, HEAT, canvas, corners, heatOpacity)
-  // Its green fill would tint the colours.
-  map.setPaintProperty('gh-search-fill', 'fill-opacity', 0)
+  tintSearch(map)
+}
+
+/** The green fill of the search area would tint the colours of an image. */
+function tintSearch(map: maplibregl.Map) {
+  const covered = map.getSource(HEAT) || map.getSource(SIGHT)
+  map.setPaintProperty('gh-search-fill', 'fill-opacity', covered ? 0 : SEARCH_FILL_OPACITY)
+}
+
+export function setSight(
+  map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
+) {
+  setImage(map, SIGHT, canvas, corners, sightOpacity)
+  tintSearch(map)
+}
+
+export function removeSight(map: maplibregl.Map) {
+  if (!map.getSource(SIGHT)) return
+  removeImage(map, SIGHT)
+  tintSearch(map)
+}
+
+export function setSightOpacity(map: maplibregl.Map, opacity: number) {
+  sightOpacity = opacity
+  setImageOpacity(map, SIGHT, opacity)
 }
 
 export function removeHeatmap(map: maplibregl.Map) {
   if (!map.getSource(HEAT)) return
   removeImage(map, HEAT)
-  map.setPaintProperty('gh-search-fill', 'fill-opacity', SEARCH_FILL_OPACITY)
+  tintSearch(map)
 }
 
 export function setHeatmapOpacity(map: maplibregl.Map, opacity: number) {

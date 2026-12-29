@@ -8,7 +8,7 @@ import { areaSpots, toGeoJson, toGpx } from './export'
 import { distanceM } from './geometry'
 import { SKY_GOALS } from './presets'
 import { areaFilter, goalCategory, SCORE_CATEGORY, type QualityVisibility } from './quality'
-import { addFavourite, decodeView, encodeView, loadFavourites, type SharedView } from './share'
+import { decodeView, encodeView, loadFavourites, type SharedView } from './share'
 import { goalScore, rankSpots, reachesGreen } from './spots'
 
 const summary = (extra: Partial<ViewSummary> = {}): ViewSummary => ({
@@ -235,11 +235,11 @@ describe('links and favourites', () => {
     expect(decodeView('#section')).toBeNull()
   })
 
-  it('replaces a favourite of the same name and survives damaged storage', () => {
-    const list = addFavourite([{ name: 'Hill', view: 'a' }], { name: 'Hill', view: 'b' })
-    expect(list).toEqual([{ name: 'Hill', view: 'b' }])
-    expect(loadFavourites({ getItem: () => '{oops', setItem: () => {} })).toEqual([])
-    expect(loadFavourites({ getItem: () => '[1,null]', setItem: () => {} })).toEqual([])
+  it('reads the favourites of older versions and survives damaged storage', () => {
+    expect(loadFavourites({ getItem: () => '[{"name":"Hill","view":"a"}]' }))
+      .toEqual([{ name: 'Hill', view: 'a' }])
+    expect(loadFavourites({ getItem: () => '{oops' })).toEqual([])
+    expect(loadFavourites({ getItem: () => '[1,null]' })).toEqual([])
   })
 })
 

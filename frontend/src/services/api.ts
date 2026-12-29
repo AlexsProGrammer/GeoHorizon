@@ -64,6 +64,11 @@ export interface ViewSummary {
   path_distance_m?: number | null
   ground_m: number | null
   eye_m: number | null
+  /** Area results only. */
+  cell?: number // row * columns + column of the grid, row 0 in the north
+  score_min?: number // unknown directions counted as blocked
+  score_max?: number // and as open
+  visible_km2?: number
 }
 
 export type AzimuthStatus = 'open' | 'tight' | 'blocked' | 'unknown'
@@ -92,7 +97,17 @@ export interface AreaResult extends FeatureCollection<Point, ViewSummary> {
     count: number
     skipped: Record<string, number>
     warnings: Warning[]
+    grid: AreaGrid
+    layers: { rays: number; types: Record<string, string> }
   }
+}
+
+export interface AreaGrid {
+  step_m: number
+  cols: number
+  rows: number
+  /** Outer edges: north-west, north-east, south-east, south-west. */
+  corners: [number, number][]
 }
 
 export interface PointView {
@@ -185,6 +200,13 @@ export const startAreaSearch = (params: AreaSearchRequest) =>
 
 export const fetchResult = (taskId: string) =>
   request<AnalysisResult>(`/viewshed/result/${taskId}`)
+
+/** One array of an area result, as named in ``meta.layers``. */
+export async function fetchLayer(taskId: string, layer: string): Promise<ArrayBuffer> {
+  const response = await fetch(`${API_BASE}/viewshed/result/${taskId}/layers/${layer}`)
+  if (!response.ok) throw new ApiError(`Request failed: ${response.status}`, response.status)
+  return response.arrayBuffer()
+}
 
 export const fetchJob = (taskId: string) => request<JobRecord>(`/viewshed/status/${taskId}`)
 

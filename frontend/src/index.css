@@ -55,3 +55,42 @@
     width: 44px;
   }
 }
+
+/* The position whose card is open. */
+.gh-selected {
+  height: 1.25rem;
+  width: 1.25rem;
+  border: 3px solid #1d4ed8;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px #fff, inset 0 0 0 2px #fff;
+  pointer-events: none;
+}
+
+/* Corners of the search area, and the middle of its sides. */
+.gh-corner,
+.gh-midpoint {
+  height: 0.9rem;
+  width: 0.9rem;
+  border: 2px solid #047857;
+  border-radius: 9999px;
+  background: #fff;
+  cursor: move;
+}
+
+.gh-midpoint {
+  height: 0.6rem;
+  width: 0.6rem;
+  opacity: 0.7;
+}
+
+@media (hover: none) {
+  .gh-corner {
+    height: 1.5rem;
+    width: 1.5rem;
+  }
+
+  .gh-midpoint {
+    height: 1.1rem;
+    width: 1.1rem;
+  }
+}

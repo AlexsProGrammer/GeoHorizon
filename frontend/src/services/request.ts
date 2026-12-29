@@ -2,14 +2,19 @@
 
 import type { Feature, Polygon } from 'geojson'
 import type { AreaSearchRequest, PointRequest, ServerLimits } from './api'
-import { estimateGridPointCount } from './geometry'
+import { estimateGridPointCount, selfIntersects } from './geometry'
 
-export interface Settings {
-  radiusKm: number
+/** The cone. In an area result it is applied in the browser, without a calculation. */
+export interface ConeSettings {
   azimuth: number
   fov: number
   panoramicMode: boolean
   targetAltitudeDeg: number
+}
+
+/** A change needs a new calculation. */
+export interface CalculationSettings {
+  radiusKm: number
   horizonKm: number
   observerHeight: number
   treeHeight: number
@@ -20,6 +25,20 @@ export interface Settings {
   skipDenseForest: boolean
   maxPathDistanceM: number | null
 }
+
+export type Settings = ConeSettings & CalculationSettings
+
+/**
+ * What decides whether a result is outdated. A point view still needs the cone
+ * for that; an area result has all directions.
+ */
+export function calculationKey(request: PointRequest | AreaSearchRequest | null): string {
+  if (!request || !('search_area' in request)) return JSON.stringify(request)
+  const { azimuth: _a, fov: _f, target_altitude_deg: _t, ...calculation } = request
+  return JSON.stringify(calculation)
+}
+
+export const CROSSING_OUTLINE = 'The outline of the area crosses itself. Move or remove a corner.'
 
 export interface RequestInput extends Settings {
   searchMode: 'point' | 'area'
@@ -66,6 +85,7 @@ export function areaLimitError(
 ): string | null {
   if (!polygon) return null
   const ring = polygon.geometry.coordinates[0]
+  if (selfIntersects(ring.slice(0, -1) as [number, number][])) return CROSSING_OUTLINE
   const lngs = ring.map((v) => v[0])
   const lats = ring.map((v) => v[1])
   const metresPerDegree = 111_195

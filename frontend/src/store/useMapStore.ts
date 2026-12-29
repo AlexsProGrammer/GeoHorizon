@@ -3,6 +3,7 @@ import type { Feature, Polygon } from 'geojson'
 import {
   cancelJob,
   fetchDatasets,
+  fetchLayer,
   fetchResult,
   startAreaSearch,
   startPointView,
@@ -21,12 +22,15 @@ import { FINAL_STATES, isRunning } from '../services/jobTracker'
 import {
   areaLimitError,
   buildRequest,
+  calculationKey,
   SCORING_END,
   SCORING_START,
   type Settings,
 } from '../services/request'
 import type { Goal, QualityKey, QualityVisibility, SpotFilters } from '../services/quality'
 import type { SharedView } from '../services/share'
+import type { FarMeasure, PaletteName } from '../services/heatmap'
+import { LAYER_NAMES, LAYER_TYPES, RAYS, type LayerName, type Layers, type View } from '../services/skyline'
 
 export type SearchMode = 'point' | 'area'
 
@@ -72,6 +76,9 @@ export interface Run extends JobSlice {
   resultKey: string | null // the request that produced the result
   pendingKey: string | null // the request that is being calculated
   submission: number // counts starts, so that the answer to a replaced one is dropped
+  resultId: string | null // the job of the result, for its layers
+  layers: Layers // of an area result
+  layerError: string | null
 }
 
 const NEW_RUN: Run = {
@@ -80,10 +87,22 @@ const NEW_RUN: Run = {
   resultKey: null,
   pendingKey: null,
   submission: 0,
+  resultId: null,
+  layers: {},
+  layerError: null,
 }
 
 /** Settings that only change what is shown, never the request. */
-type ViewSettings = SpotFilters & { goal: Goal; terrainExaggeration: number; hillShading: boolean }
+type DisplaySettings = SpotFilters & {
+  goal: Goal
+  terrainExaggeration: number
+  hillShading: boolean
+  palette: PaletteName
+  compare: boolean // colours from the worst to the best position of the result
+  heatOpacity: number
+  showPositions: boolean // the dots, in addition to the heatmap
+  farMeasure: FarMeasure
+}
 
 /** What ``reset`` removed, to bring it back. */
 type ResetCopy = Pick<
@@ -91,7 +110,7 @@ type ResetCopy = Pick<
   'observer' | 'searchPolygon' | 'draftVertices' | 'estimatedPointCount' | 'runs'
 >
 
-export interface MapState extends Settings, ViewSettings {
+export interface MapState extends Settings, DisplaySettings {
   observer: [number, number] | null // lng, lat
   searchMode: SearchMode
   searchPolygon: Feature<Polygon> | null
@@ -109,6 +128,10 @@ export interface MapState extends Settings, ViewSettings {
   highlight: number | null // feature index of the hovered spot
   focus: { center: [number, number] } | null // where the map should fly to
   chartAzimuth: number | null // direction hovered in the horizon chart
+  selected: number | null // feature index of the position whose card is open
+  editingArea: boolean // the corners of an area with a result can be dragged
+  /** The cone once it rests: the ranked list follows this one. */
+  settled: View
 
   undo: ResetCopy | null // after a reset
   seenNotes: string[] // warning codes whose note has opened once
@@ -116,7 +139,7 @@ export interface MapState extends Settings, ViewSettings {
   notice: string | null
   hover: HoverInfo | null
 
-  set: (settings: Partial<Settings & ViewSettings>) => void
+  set: (settings: Partial<Settings & DisplaySettings>) => void
   setSearchMode: (mode: SearchMode) => void
   setDataset: (filename: string) => void
   /** Returns false, with a notice, for a position without elevation data. */
@@ -124,6 +147,14 @@ export interface MapState extends Settings, ViewSettings {
   addDraftVertex: (vertex: [number, number]) => void
   finishArea: () => void
   clearArea: () => void
+  /** Replace the search area, keeping the results. */
+  setArea: (vertices: [number, number][]) => void
+  removeVertex: (index: number) => void
+  undoDraftVertex: () => void
+  setEditingArea: (editing: boolean) => void
+  select: (index: number | null) => void
+  /** The layers of the area result that are not there yet. */
+  loadLayers: (names?: LayerName[]) => Promise<void>
   /** Calculate a spot of the area result as a single point. */
   checkSpot: (lng: number, lat: number) => Promise<void>
   openView: (view: Partial<SharedView>) => void
@@ -153,6 +184,12 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 const requestOf = (state: MapState) => buildRequest(state)
 
+export const viewOfCone = (state: Settings): View => ({
+  azimuth: state.azimuth,
+  fov: state.panoramicMode ? 360 : state.fov,
+  target: state.targetAltitudeDeg,
+})
+
 export const currentRun = (state: MapState) => state.runs[state.searchMode]
 
 /** Of the running calculation, otherwise of the result that is shown. */
@@ -165,7 +202,7 @@ export const activeWarnings = (state: MapState) => {
 export const isOutdated = (state: MapState) => {
   const { result, resultKey, pendingKey, jobState } = currentRun(state)
   if (result === null) return false
-  const key = JSON.stringify(requestOf(state))
+  const key = calculationKey(requestOf(state))
   // Nothing to do while these very settings are being calculated.
   return key !== resultKey && !(isRunning(jobState) && key === pendingKey)
 }
@@ -189,6 +226,9 @@ export const useMapStore = create<MapState>((set, get) => {
   const patch = (mode: SearchMode, changes: Partial<Run>) =>
     set((state) => ({ runs: { ...state.runs, [mode]: { ...state.runs[mode], ...changes } } }))
 
+  // Layers on their way, by job and name.
+  const loading = new Set<string>()
+
   const modeOf = (taskId: string) =>
     (['point', 'area'] as const).find((mode) => get().runs[mode].taskId === taskId)
 
@@ -204,6 +244,14 @@ export const useMapStore = create<MapState>((set, get) => {
     goal: 'sky',
     minScore: null,
     maxBlockedDeg: null,
+    palette: 'standard',
+    compare: false,
+    heatOpacity: 0.7,
+    showPositions: false,
+    farMeasure: 'distance',
+    selected: null,
+    editingArea: false,
+    settled: viewOfCone(DEFAULT_SETTINGS),
 
     searchMode: 'point',
     searchPolygon: null,
@@ -312,6 +360,48 @@ export const useMapStore = create<MapState>((set, get) => {
     clearArea: () =>
       set({ searchPolygon: null, draftVertices: [], estimatedPointCount: 0, notice: null }),
 
+    setArea: (vertices) => {
+      if (vertices.length < 3) return
+      set({ searchPolygon: null, draftVertices: vertices, undo: null, notice: null })
+      get().finishArea()
+    },
+
+    removeVertex: (index) => {
+      const ring = get().searchPolygon?.geometry.coordinates[0].slice(0, -1)
+      if (!ring || ring.length <= 3) return
+      get().setArea(ring.filter((_, i) => i !== index) as [number, number][])
+    },
+
+    undoDraftVertex: () =>
+      set((state) => ({ draftVertices: state.draftVertices.slice(0, -1) })),
+
+    setEditingArea: (editingArea) => set({ editingArea }),
+    select: (selected) => set({ selected }),
+
+    loadLayers: async (names = LAYER_NAMES) => {
+      const { result, resultId, layers } = get().runs.area
+      if (result?.type !== 'FeatureCollection' || !resultId) return
+      const missing = names.filter(
+        (name) => !layers[name] && !loading.has(`${resultId}/${name}`),
+      )
+      const replaced = () => get().runs.area.resultId !== resultId
+      await Promise.all(missing.map(async (name) => {
+        loading.add(`${resultId}/${name}`)
+        try {
+          const values = new LAYER_TYPES[name](await fetchLayer(resultId, name))
+          if (replaced()) return
+          if (values.length !== result.features.length * RAYS) {
+            throw new Error('It does not fit the result.')
+          }
+          patch('area', { layers: { ...get().runs.area.layers, [name]: values }, layerError: null })
+        } catch (error) {
+          if (!replaced()) patch('area', { layerError: message(error) })
+        } finally {
+          loading.delete(`${resultId}/${name}`)
+        }
+      }))
+    },
+
     toggleQuality: (key) =>
       set((state) => ({
         legendVisibility: { ...state.legendVisibility, [key]: !state.legendVisibility[key] },
@@ -332,7 +422,7 @@ export const useMapStore = create<MapState>((set, get) => {
       // The old result stays until the new one has arrived.
       patch(mode, {
         ...NO_JOB, jobState: 'QUEUED', step: 'Sending…',
-        pendingKey: JSON.stringify(request), submission: current,
+        pendingKey: calculationKey(request), submission: current,
       })
       try {
         const submitted =
@@ -406,7 +496,15 @@ export const useMapStore = create<MapState>((set, get) => {
       try {
         const result = await fetchResult(taskId)
         if (replaced()) return
-        patch(mode, { result, resultKey: pendingKey, pendingKey: null })
+        patch(mode, {
+          result, resultKey: pendingKey, pendingKey: null,
+          resultId: taskId, layers: {}, layerError: null,
+        })
+        // Turning the cone needs them; the others wait until something does.
+        if (mode === 'area') {
+          set({ selected: null, editingArea: false })
+          void get().loadLayers(['angle'])
+        }
         // These point into the result that was just replaced.
         if (mode === get().searchMode) set({ highlight: null, chartAzimuth: null })
       } catch (error) {
@@ -433,6 +531,8 @@ export const useMapStore = create<MapState>((set, get) => {
         draftVertices: [],
         estimatedPointCount: 0,
         runs: { point: emptied('point'), area: emptied('area') },
+        selected: null,
+        editingArea: false,
         highlight: null,
         chartAzimuth: null,
         notice: null,
@@ -488,4 +588,17 @@ export const useMapStore = create<MapState>((set, get) => {
       }
     },
   }
+})
+
+
+const SETTLE_MS = 200
+let settling: ReturnType<typeof setTimeout> | undefined
+
+// The ranked list would flicker if it followed the cone while it is dragged.
+useMapStore.subscribe((state, before) => {
+  const view = viewOfCone(state)
+  const old = viewOfCone(before)
+  if (view.azimuth === old.azimuth && view.fov === old.fov && view.target === old.target) return
+  clearTimeout(settling)
+  settling = setTimeout(() => useMapStore.setState({ settled: view }), SETTLE_MS)
 })

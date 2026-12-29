@@ -2,18 +2,18 @@
 
 import type { AreaResult } from '../src/services/api'
 
-const spot = (lng: number, lat: number, score: number) => ({
+const spot = (lng: number, lat: number, score: number, cell: number) => ({
   type: 'Feature' as const,
   geometry: { type: 'Point' as const, coordinates: [lng, lat] },
   properties: {
-    score, known_fraction: 1, mean_horizon_deg: 1, worst_horizon_deg: 3, worst_azimuth: 270,
+    score, cell, known_fraction: 1, mean_horizon_deg: 1, worst_horizon_deg: 3, worst_azimuth: 270,
     checked_km: 20, view_distance_km: 5, largest_blocked_deg: 0, ground_m: 500, eye_m: 501.8,
   },
 })
 
 export const areaResult: AreaResult = {
   type: 'FeatureCollection',
-  features: [spot(12.56, 47.96, 0.9), spot(12.58, 47.96, 0.5), spot(12.59, 47.97, 0.1)],
+  features: [spot(12.56, 47.96, 0.9, 3), spot(12.58, 47.96, 0.5, 4), spot(12.59, 47.97, 0.1, 2)],
   best: [0, 1],
   best_view: [1, 0],
   meta: {
@@ -26,5 +26,10 @@ export const areaResult: AreaResult = {
     count: 3,
     skipped: {},
     warnings: [],
+    grid: {
+      step_m: 50, cols: 3, rows: 2,
+      corners: [[12.55, 47.975], [12.60, 47.975], [12.60, 47.955], [12.55, 47.955]],
+    },
+    layers: { rays: 180, types: {} },
   },
 }

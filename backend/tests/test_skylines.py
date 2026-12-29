@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -398,3 +399,27 @@ def test_listed_spots_are_still_calculated_finely(client, monkeypatch):
     _search(client)
 
     assert steps == [0.5]
+
+
+# --- the browser rates the same way (audit 2 plan 07) -------------------------
+
+
+EXAMPLES = json.loads((Path(__file__).parent / "skyline_examples.json").read_text())["examples"]
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=[e["name"] for e in EXAMPLES])
+def test_the_shared_examples_of_browser_and_backend(example):
+    row = {name: np.zeros(180, dtype) for name, dtype in skyline.DTYPES.items()}
+    row["angle"] = np.concatenate(
+        [np.full(count, value, "<i2") for value, count in example["angle_runs"]]
+    )
+    row["blocker"][:] = 40
+    row["checked"][:] = 2000
+    row["farthest"] = np.arange(180).astype("<u2") * 3
+    row["visible"] = (np.arange(180) % 7).astype("<u2") * 100
+
+    rated = skyline.rate(
+        row, example["azimuth"], example["fov"], example["target"], 100_000.0
+    )
+
+    assert {name: rated[name] for name in example["expected"]} == example["expected"]

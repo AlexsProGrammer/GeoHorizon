@@ -4,7 +4,8 @@ Date: 2026-12-28, for version 0.4.1. Based on using the app in Chrome at desktop
 
 Done since then (0.5.0) and removed: the layout with a fixed Calculate button, place names, scale bar,
 zoom buttons, hill shading, coordinate search, the phone panel and the message changes, and in 0.6.0
-the search for place names. The
+the search for place names, and in 0.8.0
+the heatmap, the live filters for areas, the position card and editing the area. The
 remaining numbers are unchanged.
 
 ## Your decisions
@@ -20,51 +21,15 @@ remaining numbers are unchanged.
 
 | # | Change | Priority | Needs |
 |---|---|---|---|
-| 3 | Click any position to see its details | High | – |
-| 4 | Live cone, width and target | High | H6 |
-| 5 | Heatmap with finer colours | High | H6 |
+| 4 | Live cone, width and target in “One place” | High | – |
 | 6 | Clear answer at the top of each result | High | Visible area from the backend |
 | 7 | Goals set the direction: sun, moon, planets | High | Sun and moon positions |
 | 9 | "My location" | Medium | HTTPS |
-| 10 | Edit the search area | Medium | – |
 | 11 | Better skyline chart | Medium | – |
 | 13 | Red night mode | Medium | – |
 | 14 | Compare spots | Low | 3 |
 
 ---
-
-## 2. One connected workflow
-
-**Today:** area, point, 360° and cone are separate calculations. The only way from an area to a point is the "Check this spot" button in the list of 10. Clicking any other dot does nothing.
-
-**New:**
-
-```text
-Find places ──▶ click any position ──▶ details ──▶ skyline and visible ground
-     ▲                                                        │
-     └──────────────── back, everything is kept ◀─────────────┘
-
-Turning the cone, its width or "free above" updates all of them at once.
-```
-
-- **Live filters:** dragging the cone recolours the heatmap, reorders the top spots and moves the marked section in the chart, without calculating.
-- **360° is simply the widest cone.** One control replaces the two modes. The full skyline is always there, and the cone marks the part that is rated.
-- **"Best direction here":** as all directions are known, suggest the widest open section for a spot, with a button to turn the cone there.
-- **Details card** when clicking a position: score, small skyline, highest obstacle, visible area, path distance and "Check this spot".
-- **Edit the area:** drag corners, add or remove one, move the whole shape, undo the last corner. Today you have to clear it and start again. Also offer "Use the visible map" and "Circle around this point".
-
-## 3. Area results: heatmap plus top spots
-
-**Today:** single dots in three colours. In a 2.2 × 3.7 km test area almost all were red, so the slightly better places did not stand out.
-
-**New:**
-
-- **Coloured surface:** one coloured cell per position, with a transparency slider. Do not use MapLibre's `heatmap` layer: it shows how *many* points there are, not how good they are.
-- **At least 7 colour steps** from 0 to 100%, with a palette that also works for colour-blind people. Keep grey hatching for "not enough data".
-- **Fixed scale by default,** so green always means good. Add a switch "Compare within this area", clearly marked, for regions where everything is mediocre.
-- **Explain a bad result:** "87% of the positions are blocked, mostly by forest less than 800 m away. Try: free above 5°, or a larger area." This needs the type of obstacle from the backend.
-- **Top spots:** numbered markers stay. Clearly label weak ones, because today a spot with 14% also appears under "Best spots".
-- **Hide the preview cone** once results are shown. It covers the middle of the area. Show it at the selected spot instead.
 
 ## 4. One place: the answer first
 
@@ -157,10 +122,9 @@ Visible ground   Farthest point   Widest open section   Data checked
 
 ## Suggested order
 
-1. **Small step:** details on click (3).
-2. **After stored skylines (audit H6):** live cone (4), heatmap (5), full skyline chart (11).
-3. **Goals:** answer header with visible area (6), then sun and moon, planets, night mode (7, 13).
-4. **Later:** editing the area (10), comparing spots (14), peaks and the reverse search.
+1. **One place:** live cone (4), full skyline chart (11).
+2. **Goals:** answer header with visible area (6), then sun and moon, planets, night mode (7, 13).
+3. **Later:** comparing spots (14), peaks and the reverse search.
 
 ## Open questions
 

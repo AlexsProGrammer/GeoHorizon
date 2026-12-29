@@ -31,6 +31,8 @@ function area(properties: Partial<ViewSummary>[], extra: Partial<AreaResult> = {
     meta: {
       settings: { grid_step_m: 50, radius_km: 10 } as AreaResult['meta']['settings'],
       count: properties.length, skipped: {}, warnings: [],
+      grid: { step_m: 50, cols: 1, rows: properties.length, corners: [] },
+      layers: { rays: 180, types: {} },
     },
     ...extra,
   }

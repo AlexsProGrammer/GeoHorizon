@@ -30,6 +30,10 @@ export default function BottomSheet() {
   useEffect(
     () =>
       useMapStore.subscribe((state, before) => {
+        if (state.selected !== null && state.selected !== before.selected) {
+          setTab('result')
+          setHeight('half')
+        }
         for (const mode of ['point', 'area'] as const) {
           const [run, old] = [state.runs[mode], before.runs[mode]]
           // The map should be visible while it calculates.

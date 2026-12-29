@@ -1,4 +1,6 @@
-import { useMapStore } from '../store/useMapStore'
+import { BORDERS, PALETTES, type FarMeasure, type PaletteName } from '../services/heatmap'
+import { currentRun, useMapStore } from '../store/useMapStore'
+import { Check, selectClass } from './sidebar/controls'
 import { GOAL_LABELS, QUALITY, QUALITY_KEYS, type QualityKey } from '../services/quality'
 
 const POINT_LABELS: Record<QualityKey, string> = {
@@ -16,17 +18,88 @@ const SWATCH: Record<QualityKey, string> = {
   grey: 'h-2.5 w-2.5 border border-gray-600',
 }
 
+/** The colour steps of the heatmap, and how it is drawn. */
+function HeatmapLegend() {
+  const goal = useMapStore((s) => s.goal)
+  const palette = useMapStore((s) => s.palette)
+  const compare = useMapStore((s) => s.compare)
+  const opacity = useMapStore((s) => s.heatOpacity)
+  const measure = useMapStore((s) => s.farMeasure)
+  const positions = useMapStore((s) => s.showPositions)
+  const set = useMapStore((s) => s.set)
+  const what = goal === 'sky'
+    ? 'Open share of the view'
+    : measure === 'area'
+      ? 'Visible area; 100% is the best position of this result'
+      : 'Average farthest view; 100% is the landscape radius'
+
+  return (
+    <div className="mb-3 flex flex-col gap-2 text-xs text-zinc-700">
+      <p>{what}</p>
+      <div>
+        <div className="flex h-3 overflow-hidden rounded" aria-hidden="true">
+          {PALETTES[palette].map((colour) => (
+            <span key={colour} className="flex-1" style={{ backgroundColor: colour }} />
+          ))}
+        </div>
+        <div className="flex text-[10px] text-zinc-500">
+          {BORDERS.map((border) => (
+            <span key={border} className="flex-1">
+              {compare ? '' : `${Math.round(border * 100)}%`}
+            </span>
+          ))}
+        </div>
+        {compare && (
+          <p className="text-[10px] text-amber-700">From the worst to the best of this result.</p>
+        )}
+      </div>
+      {goal === 'far' && (
+        <label className="flex items-center justify-between gap-2">
+          Colour by
+          <select value={measure} className={selectClass}
+            onChange={(e) => set({ farMeasure: e.target.value as FarMeasure })}>
+            <option value="distance">Farthest view</option>
+            <option value="area">Visible area</option>
+          </select>
+        </label>
+      )}
+      <label className="flex items-center justify-between gap-2">
+        Colours
+        <select value={palette} className={selectClass}
+          onChange={(e) => set({ palette: e.target.value as PaletteName })}>
+          <option value="standard">Red to green</option>
+          <option value="safe">Blue to yellow (colour-blind)</option>
+        </select>
+      </label>
+      <label className="flex items-center justify-between gap-2">
+        Heatmap opacity
+        <input type="range" min={0.1} max={1} step={0.05} value={opacity}
+          onChange={(e) => set({ heatOpacity: Number(e.target.value) })}
+          className="w-32 accent-emerald-600" />
+      </label>
+      <Check label="Compare within this area" checked={compare}
+        onChange={(v) => set({ compare: v })} />
+      <Check label="Show positions" checked={positions}
+        onChange={(v) => set({ showPositions: v })} />
+    </div>
+  )
+}
+
 export default function Legend() {
   const searchMode = useMapStore((s) => s.searchMode)
   const visibility = useMapStore((s) => s.legendVisibility)
   const goal = useMapStore((s) => s.goal)
   const toggle = useMapStore((s) => s.toggleQuality)
+  const heatmap = useMapStore(
+    (s) => s.searchMode === 'area' && currentRun(s).result?.type === 'FeatureCollection',
+  )
 
   return (
     <section className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
       <h2 className="mb-2 text-sm font-semibold text-zinc-700">
         Legend: {searchMode === 'point' ? 'dots and horizon arc' : goal === 'far' ? 'view distance' : 'open directions'}
       </h2>
+      {heatmap && <HeatmapLegend />}
       <div className="flex flex-col gap-1.5">
         {QUALITY_KEYS.map((key) => (
           <label key={key} className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-800">

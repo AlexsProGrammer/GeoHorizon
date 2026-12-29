@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import type maplibregl from 'maplibre-gl'
-import { fetchElevation, type DotProperties, type ViewSummary } from '../../services/api'
+import { fetchElevation, type DotProperties } from '../../services/api'
 import { bearingDeg, nearestHorizonEntry } from '../../services/geometry'
 import { areaDotLines, arcLines, pointDotLines } from '../../services/hover'
+import { liveResult, nearestPosition } from '../../services/skyline'
 import { currentRun, useMapStore, type HoverInfo } from '../../store/useMapStore'
 import { LAYERS } from './layers'
 
@@ -40,12 +41,19 @@ function baseMapLabels(features: maplibregl.MapGeoJSONFeature[]): string[] {
 }
 
 function resultLines(map: maplibregl.Map, e: maplibregl.MapMouseEvent): string[] {
-  const [hit] = map.queryRenderedFeatures(e.point, { layers: Object.values(LAYERS) })
+  const state = useMapStore.getState()
+  const { result } = currentRun(state)
+  if (result?.type === 'FeatureCollection') {
+    // Every position of the heatmap, with the values of the cone as it is.
+    const at = nearestPosition(result, e.lngLat.lng, e.lngLat.lat)
+    if (at === null) return []
+    const live = liveResult(result, state.runs.area.layers, state.settled) ?? result
+    return areaDotLines(live.features[at].properties)
+  }
+  const [hit] = map.queryRenderedFeatures(e.point, { layers: [LAYERS.pointDots, LAYERS.arcs] })
   if (!hit) return []
-  if (hit.layer.id === LAYERS.areaDots) return areaDotLines(hit.properties as ViewSummary)
   if (hit.layer.id === LAYERS.pointDots) return pointDotLines(hit.properties as DotProperties)
   // An arc covers many directions: describe the one under the cursor.
-  const { result } = currentRun(useMapStore.getState())
   if (result?.type !== 'PointView') return []
   const entry = nearestHorizonEntry(
     result.horizon,

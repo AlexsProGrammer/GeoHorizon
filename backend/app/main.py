@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="GeoHorizon API", version="0.7.0", lifespan=lifespan)
+app = FastAPI(title="GeoHorizon API", version="0.8.0", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError):

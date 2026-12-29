@@ -291,3 +291,28 @@ export function uncoveredArea(
   }
   return strips.length ? { type: 'MultiPolygon', coordinates: strips } : null
 }
+
+/** Corners of a circle, for a search area around a point. */
+export function circleAround(
+  [lng, lat]: [number, number], radiusM: number, corners = 32,
+): [number, number][] {
+  return Array.from({ length: corners }, (_, i) =>
+    destinationPoint(lng, lat, radiusM, (360 * i) / corners))
+}
+
+/** Whether two sides of an outline cross. ``closed``: the last corner joins the first. */
+export function selfIntersects(vertices: [number, number][], closed = true): boolean {
+  const n = vertices.length
+  const sides = closed ? n : n - 1
+  const side = (a: number[], b: number[], c: number[]) =>
+    Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+  for (let i = 0; i < sides; i++) {
+    for (let j = i + 2; j < sides; j++) {
+      if (closed && i === 0 && j === n - 1) continue // they share a corner
+      const [a, b] = [vertices[i], vertices[(i + 1) % n]]
+      const [c, d] = [vertices[j], vertices[(j + 1) % n]]
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true
+    }
+  }
+  return false
+}

@@ -312,3 +312,86 @@ describe('reset', () => {
     expect(store().undo).toBeNull()
   })
 })
+
+describe('live view of an area search', () => {
+  const AREA_RESULT = {
+    type: 'FeatureCollection',
+    features: [],
+    meta: { warnings: [], settings: {}, grid: {}, layers: { rays: 180, types: {} } },
+  } as unknown as AnalysisResult
+
+  beforeEach(() => {
+    store().reset()
+    useMapStore.setState(initial, true)
+    vi.resetAllMocks()
+    vi.mocked(api.startAreaSearch).mockResolvedValue({ task_id: 'job', warnings: [] })
+    vi.mocked(api.fetchResult).mockResolvedValue(AREA_RESULT)
+    vi.mocked(api.fetchLayer).mockResolvedValue(new ArrayBuffer(0))
+    vi.mocked(api.cancelJob).mockResolvedValue(record('CANCELLED'))
+  })
+
+  async function searched() {
+    useMapStore.setState({ dataset: 'dem.tif', searchMode: 'area' })
+    store().setArea([[12.6, 47.8], [12.61, 47.8], [12.61, 47.81]])
+    await store().calculate()
+    store().applyJob(record('SUCCESS'))
+    await vi.waitFor(() => expect(run().result).toBe(AREA_RESULT))
+  }
+
+  it('loads the angles with the result, the other layers only when asked', async () => {
+    await searched()
+    await vi.waitFor(() => expect(run().layers.angle).toBeDefined())
+    expect(vi.mocked(api.fetchLayer).mock.calls).toEqual([['job', 'angle']])
+    await store().loadLayers()
+    await store().loadLayers()
+    expect(api.fetchLayer).toHaveBeenCalledTimes(6)
+  })
+
+  it('turns the cone without a request and stays current', async () => {
+    await searched()
+    store().set({ azimuth: 90, fov: 60, targetAltitudeDeg: 5, panoramicMode: true })
+    expect(isOutdated(store())).toBe(false)
+    expect(api.startAreaSearch).toHaveBeenCalledTimes(1)
+    store().set({ treeHeight: 10 })
+    expect(isOutdated(store())).toBe(true)
+  })
+
+  it('updates the ranked view when the cone rests', async () => {
+    vi.useFakeTimers()
+    store().set({ azimuth: 90 })
+    store().set({ azimuth: 100 })
+    expect(store().settled.azimuth).toBe(270)
+    vi.advanceTimersByTime(250)
+    expect(store().settled).toEqual({ azimuth: 100, fov: 40, target: 2 })
+    vi.useRealTimers()
+  })
+
+  it('edits the corners of the area and undoes a drawn one', async () => {
+    for (const vertex of [[12.6, 47.8], [12.7, 47.8], [12.7, 47.9]] as const) {
+      store().addDraftVertex([...vertex])
+    }
+    store().undoDraftVertex()
+    expect(store().draftVertices).toHaveLength(2)
+
+    store().setArea([[12.6, 47.8], [12.7, 47.8], [12.7, 47.9], [12.6, 47.9]])
+    expect(store().draftVertices).toEqual([])
+    store().removeVertex(1)
+    expect(store().searchPolygon?.geometry.coordinates[0]).toHaveLength(4)
+    store().removeVertex(1) // at least three stay
+    expect(store().searchPolygon?.geometry.coordinates[0]).toHaveLength(4)
+  })
+
+  it('refuses an area whose outline crosses itself', () => {
+    useMapStore.setState({ dataset: 'dem.tif', searchMode: 'area' })
+    store().setArea([[12.6, 47.8], [12.61, 47.81], [12.61, 47.8], [12.6, 47.81]])
+    expect(canCalculate(store())).toBe(false)
+  })
+
+  it('forgets the selected position with a new result', async () => {
+    await searched()
+    store().select(0)
+    vi.mocked(api.fetchResult).mockResolvedValue({ ...AREA_RESULT })
+    await store().loadResult('area')
+    expect(store().selected).toBeNull()
+  })
+})

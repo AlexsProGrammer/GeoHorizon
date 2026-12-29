@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { bearingDeg, destinationPoint } from '../../services/geometry'
-import { rankSpots } from '../../services/spots'
-import { currentRun, useMapStore } from '../../store/useMapStore'
+import { useRankedArea } from '../../hooks/useLiveArea'
+import { useMapStore } from '../../store/useMapStore'
 import { setHandleLine } from './layers'
 
 const HANDLE_DISTANCE_PX = 110
@@ -24,20 +24,30 @@ function element(className: string): HTMLButtonElement {
 }
 
 export function useSpotMarkers(map: maplibregl.Map | null) {
-  const result = useMapStore((s) => currentRun(s).result)
-  const goal = useMapStore((s) => s.goal)
-  const minScore = useMapStore((s) => s.minScore)
-  const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)
+  const { result, ranked } = useRankedArea()
   const highlight = useMapStore((s) => s.highlight)
+  const selected = useMapStore((s) => (s.searchMode === 'area' ? s.selected : null))
   const markers = useRef(new Map<number, HTMLElement>())
 
-  const spots = useMemo(() => {
-    if (result?.type !== 'FeatureCollection') return []
-    return rankSpots(result, goal, { minScore, maxBlockedDeg }).map((index) => ({
-      index,
-      at: result.features[index].geometry.coordinates as [number, number],
-    }))
-  }, [result, goal, minScore, maxBlockedDeg])
+  const spots = useMemo(
+    () =>
+      ranked.map((index) => ({
+        index,
+        at: result!.features[index].geometry.coordinates as [number, number],
+      })),
+    [ranked],
+  )
+
+  const selectedAt = selected === null ? null : result?.features[selected]?.geometry.coordinates
+  useEffect(() => {
+    if (!map || !selectedAt) return
+    const ring = document.createElement('div')
+    ring.className = 'gh-selected'
+    const marker = new maplibregl.Marker({ element: ring })
+      .setLngLat(selectedAt as [number, number])
+      .addTo(map)
+    return () => void marker.remove()
+  }, [map, selectedAt?.[0], selectedAt?.[1]])
 
   useEffect(() => {
     if (!map) return
@@ -47,6 +57,7 @@ export function useSpotMarkers(map: maplibregl.Map | null) {
       button.addEventListener('click', (e) => {
         e.stopPropagation() // not a click on the map
         useMapStore.getState().focusOn(at)
+        useMapStore.getState().select(index)
       })
       button.addEventListener('mouseenter', () => useMapStore.getState().setHighlight(index))
       button.addEventListener('mouseleave', () => useMapStore.getState().setHighlight(null))
@@ -71,13 +82,18 @@ export function useSpotMarkers(map: maplibregl.Map | null) {
   }, [highlight, spots])
 }
 
-/** Drag the handle around ``centre`` to set the azimuth. */
-export function useRotateHandle(map: maplibregl.Map | null, centre: [number, number] | null) {
+/**
+ * Drag the handle around ``centre`` to set the azimuth. With ``distanceM`` it
+ * sits that far away, without a line, otherwise the same distance on screen.
+ */
+export function useRotateHandle(
+  map: maplibregl.Map | null, centre: [number, number] | null, distanceM: number | null = null,
+) {
   const azimuth = useMapStore((s) => s.azimuth)
   const panoramic = useMapStore((s) => s.panoramicMode)
   const place = useRef<() => void>(() => {})
-  const latest = useRef({ azimuth, centre })
-  latest.current = { azimuth, centre }
+  const latest = useRef({ azimuth, centre, distanceM })
+  latest.current = { azimuth, centre, distanceM }
   const shown = Boolean(map && centre && !panoramic)
 
   useEffect(() => {
@@ -93,16 +109,16 @@ export function useRotateHandle(map: maplibregl.Map | null, centre: [number, num
     let dragging = false
 
     place.current = () => {
-      const { centre, azimuth } = latest.current
+      const { centre, azimuth, distanceM } = latest.current
       if (!centre) return
       // The same distance on screen at every zoom.
-      const metres =
+      const metres = distanceM ??
         (HANDLE_DISTANCE_PX *
           METRES_PER_PIXEL_AT_ZOOM_0 *
           Math.cos((centre[1] * Math.PI) / 180)) /
         2 ** map.getZoom()
       const end = destinationPoint(centre[0], centre[1], metres, azimuth)
-      setHandleLine(map, [centre, end])
+      setHandleLine(map, distanceM === null ? [centre, end] : null)
       marker.setRotation(azimuth)
       // While dragging the pointer places the arrow.
       if (!dragging) marker.setLngLat(end)
@@ -132,5 +148,5 @@ export function useRotateHandle(map: maplibregl.Map | null, centre: [number, num
     }
   }, [map, shown])
 
-  useEffect(() => place.current(), [azimuth, centre?.[0], centre?.[1]])
+  useEffect(() => place.current(), [azimuth, centre?.[0], centre?.[1], distanceM])
 }

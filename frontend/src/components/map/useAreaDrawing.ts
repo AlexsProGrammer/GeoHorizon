@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import type maplibregl from 'maplibre-gl'
 import { useDataStore } from '../../store/useDataStore'
-import { useMapStore } from '../../store/useMapStore'
+import { nearestPosition } from '../../services/skyline'
+import { currentRun, useMapStore } from '../../store/useMapStore'
 import { LAYERS, OBSTACLE_LAYERS, setArea } from './layers'
 
 const LONG_PRESS_MS = 500
@@ -23,14 +24,26 @@ export function useAreaDrawing(map: maplibregl.Map | null) {
     let start = { x: 0, y: 0 }
     let pressed = false // the click that may follow a long press is not another one
 
+    // With a result on the map, a click asks about a position of it.
+    const selectPosition = ({ lng, lat }: maplibregl.LngLat) => {
+      const state = useMapStore.getState()
+      const { result } = currentRun(state)
+      if (state.searchMode !== 'area' || result?.type !== 'FeatureCollection') return false
+      if (!state.searchPolygon) return false
+      state.select(nearestPosition(result, lng, lat))
+      return true
+    }
+
     const onClick = (e: maplibregl.MapMouseEvent) => {
       if (pressed) return
+      if (!editObstacle(e.point) && !selectPosition(e.lngLat)) placeByClick(e)
+    }
+    const placeByClick = (e: maplibregl.MapMouseEvent) => {
       // Without a mouse, a tap on a result only shows its information.
       if (window.matchMedia('(hover: none)').matches) {
         const layers = Object.values(LAYERS)
         if (map.queryRenderedFeatures(e.point, { layers }).length) return
       }
-      if (editObstacle(e.point)) return
       place(e.lngLat)
     }
     // While the obstacle layer is shown, a click on a shape asks for its height.

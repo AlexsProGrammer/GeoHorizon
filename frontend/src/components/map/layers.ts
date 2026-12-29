@@ -110,7 +110,7 @@ export function addOverlays(map: maplibregl.Map) {
     paint: { 'line-color': '#52525b', 'line-width': 2, 'line-dasharray': [3, 2] },
   }, below)
   addShape(map, 'gh-cone', '#1e78ff', 0.18)
-  addShape(map, 'gh-search', '#10b981', 0.14)
+  addShape(map, 'gh-search', '#10b981', SEARCH_FILL_OPACITY)
   addShape(map, 'gh-draft', '#f97316', 0.22)
   map.addImage('gh-hatch', hatchImage())
   map.addSource('gh-uncovered', { type: 'geojson', data: EMPTY })
@@ -160,7 +160,9 @@ export function setCone(
   radiusKm: number,
   azimuth: number,
   fov: number,
+  outlineOnly = false, // so that it does not cover a result
 ) {
+  map.setPaintProperty('gh-cone-fill', 'fill-opacity', outlineOnly ? 0 : 0.18)
   setData(
     map,
     'gh-cone',
@@ -338,6 +340,48 @@ export function setHandleLine(map: maplibregl.Map, line: [number, number][] | nu
   setData(map, 'gh-handle-line', line && {
     type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line },
   })
+}
+
+const HEAT = 'gh-heat'
+const SEARCH_FILL_OPACITY = 0.14
+let heatOpacity = 0.7
+
+/** Draw ``canvas`` with its corners at ``corners``, below the outlines and names. */
+export function setHeatmap(
+  map: maplibregl.Map, canvas: HTMLCanvasElement, corners: [number, number][],
+) {
+  const coordinates = corners as maplibregl.Coordinates
+  let source = map.getSource<maplibregl.CanvasSource>(HEAT)
+  if (source && source.canvas !== canvas) removeHeatmap(map)
+  if (!map.getSource(HEAT)) {
+    map.addSource(HEAT, { type: 'canvas', canvas, coordinates, animate: false })
+    map.addLayer({
+      id: HEAT, type: 'raster', source: HEAT,
+      paint: {
+        'raster-resampling': 'nearest', 'raster-fade-duration': 0, 'raster-opacity': heatOpacity,
+      },
+    }, 'gh-cone-fill')
+    // Its green fill would tint the colours.
+    map.setPaintProperty('gh-search-fill', 'fill-opacity', 0)
+    return
+  }
+  source = map.getSource<maplibregl.CanvasSource>(HEAT)!
+  source.play() // uploads the canvas
+  source.pause()
+  // Also tells the 3D terrain to draw it again.
+  source.setCoordinates(coordinates)
+}
+
+export function removeHeatmap(map: maplibregl.Map) {
+  if (!map.getSource(HEAT)) return
+  map.removeLayer(HEAT)
+  map.removeSource(HEAT)
+  map.setPaintProperty('gh-search-fill', 'fill-opacity', SEARCH_FILL_OPACITY)
+}
+
+export function setHeatmapOpacity(map: maplibregl.Map, opacity: number) {
+  heatOpacity = opacity
+  if (map.getLayer(HEAT)) map.setPaintProperty(HEAT, 'raster-opacity', opacity)
 }
 
 // Its own source: MapLibre advises against sharing one with the 3D terrain.

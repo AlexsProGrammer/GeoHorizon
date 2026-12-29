@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1, 0.7.0) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1, 0.7.0, 0.8.0) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -11,7 +11,6 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 What still stands between you and useful answers:
 
 1. **The input data.** Forest heights are a guess until you import a surface model, and that guess decides much of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
-2. **Every change still means a new request.** The skylines are stored, but the interface cannot turn the cone or change the target altitude by itself yet (H6).
 
 ### How to read this
 
@@ -25,7 +24,6 @@ What still stands between you and useful answers:
 |---|---|---|
 | H1 | Obstacle heights are not yet checked against reality | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
-| H6 | Changing direction or target recalculates everything | Architecture |
 
 ---
 
@@ -48,23 +46,11 @@ This needs you, not a code change. The app now warns about both gaps in the data
 
 **Fix:** follow the [worked example](README.md#example-upper-bavaria) in the data guide.
 
-### H6. Changing direction or target recalculates everything [Tested]
-
-**Where:** [request.ts](frontend/src/services/request.ts), [scoring.py](backend/app/engine/scoring.py)
-
-The slow part is finding the skyline. Direction, width and target altitude only decide how it is rated. Still, each change needs a new calculation.
-
-**Done in 0.7.0:** every area search calculates and stores the full 360° skyline per position. **Still open:** direction, width and target as live filters in the browser.
-
-- With one ray every 2°, a search needs 180 rays instead of 81 for a 40° view, so it takes about twice as long as today's 40° search. After that, every change is instant.
-- Two bytes per direction are enough for the angle: about 3.6 MB for 10,000 positions, sent as binary instead of JSON.
-- Views narrower than about 20° get few rays (5 for 10°). Calculate those more finely on request.
-- Check distance, observer height and tree height still need a new calculation.
-
 ---
 
 ## Low
 
+- Area views narrower than about 20° get few rays (5 for 10°), so their live colours are rough. They could be calculated more finely on request. [Code]
 - Lanes up to about 6 m wide between buildings count as blocked, because the terrain cells are 5 m. From 8 m width the view was open in 87% of tests, from 10 m in all. [Tested]
 - Beyond 2 km the ray steps grow (25 m at 10 km), so narrow obstacles far away can be skipped. [Code]
 - About 49 MB of files from old versions are left in `data/processed` (`area_*`, `point_*`, `viewshed_*`, `horizon_cache`) and can be deleted by hand.
@@ -87,12 +73,9 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 | Step | What | Issues |
 |---|---|---|
 | 2 | Import better data | H2 |
-| 4 | Live direction and target from the stored skylines | H6 |
 | 5 | Import a surface model, then do the field check | H1 |
 | 6 | Rebuild the interface on top of this | uiUX.md |
 | 7 | The rest | low |
-
-Do step 4 before the other interface work: the heatmap and the live cone depend on it.
 
 ---
 

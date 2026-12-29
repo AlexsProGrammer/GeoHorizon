@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.7.0 · [Changelog](./CHANGELOG.md)
+Version 0.8.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -15,7 +15,10 @@ services and has no telemetry.
 
 - **One place:** stand on one position and see what blocks which direction: a chart of the skyline and
   coloured dots on the map.
-- **Find places:** draw a polygon and get a score for a grid of positions in it, with up to 10 best spots.
+- **Find places:** draw a polygon and get a heatmap of the positions in it, with up to 10 best spots.
+  Then turn the view, change its width or the free height, and the map and the list follow at once,
+  without calculating. Click any position to see why it is good or bad, find its widest open
+  direction and check it. Drag the corners to change the area.
 - Set direction, width of view (up to 360°) and the height that must be free above the horizon, or
   use a preset. Check distance, tree heights and more are under “Advanced”.
 - Find your way with town, road and peak names, hill shading and a scale bar. Search for a place or
@@ -75,8 +78,8 @@ If these two have different colours, there is no score.
 - Access rights are not checked: a good spot may be private land.
 - An area search is limited to 40 × 40 km and 50,000 positions.
 - A point view draws at most 50,000 dots; a finer spacing is widened.
-- In area searches with a view wider than 90°, rays are 1° or 2° apart instead of 0.5°. Only the
-  listed best spots are calculated every 0.5°.
+- Area searches use one ray every 2°; only the listed best spots are calculated every 0.5°, for the
+  view you searched with. Views narrower than 20° are therefore rough: check the spot.
 
 [docs/field-check.md](./docs/field-check.md) records how the answers compare with real places.
 

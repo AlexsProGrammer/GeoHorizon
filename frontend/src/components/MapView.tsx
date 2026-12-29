@@ -2,7 +2,11 @@ import { useEffect, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
 import { useDataStore } from '../store/useDataStore'
 import { activeWarnings, currentRun, isFaded, useMapStore } from '../store/useMapStore'
-import { destinationPoint, pointInCoverage, uncoveredArea } from '../services/geometry'
+import {
+  destinationPoint, distanceM, pointInCoverage, polygonCentre, uncoveredArea,
+} from '../services/geometry'
+import { useLiveArea } from '../hooks/useLiveArea'
+import AreaBar from './AreaBar'
 import { OBSTACLE_WARNINGS } from '../services/warnings'
 import Compass from './Compass'
 import HeightEditor from './HeightEditor'
@@ -20,6 +24,8 @@ import {
   setUncovered,
 } from './map/layers'
 import { useAreaDrawing } from './map/useAreaDrawing'
+import { useAreaEditing } from './map/useAreaEditing'
+import { useHeatmap } from './map/useHeatmap'
 import { useHover } from './map/useHover'
 import { useMap } from './map/useMap'
 import { useRotateHandle, useSpotMarkers } from './map/useViewMarkers'
@@ -30,6 +36,9 @@ export default function MapView() {
   useAreaDrawing(map)
   useHover(map)
   useSpotMarkers(map)
+  useAreaEditing(map)
+  const range = useHeatmap(map)
+  const area = useLiveArea()
 
   const searchMode = useMapStore((s) => s.searchMode)
   const observer = useMapStore((s) => s.observer)
@@ -44,16 +53,29 @@ export default function MapView() {
   const dataset = useMapStore((s) => s.dataset)
   const datasets = useMapStore((s) => s.datasets)
   const exaggeration = useMapStore((s) => s.terrainExaggeration)
-  const finishArea = useMapStore((s) => s.finishArea)
-  const clearArea = useMapStore((s) => s.clearArea)
+
+  // With an area result the cone only belongs to the selected position; without one,
+  // only the arrow shows its direction, at the edge of the area.
+  const selected = useMapStore((s) => s.selected)
+  const overResult = searchMode === 'area' && result?.type === 'FeatureCollection' &&
+    searchPolygon !== null
+  const ring = searchPolygon?.geometry.coordinates[0].slice(0, -1) as [number, number][] | undefined
+  const middle = ring ? polygonCentre(ring) : null
+  const reachM = ring && middle ? Math.max(...ring.map((v) => distanceM(middle, v))) : 0
+  const at = overResult && selected !== null
+    ? (result.features[selected]?.geometry.coordinates as [number, number] | undefined) ?? null
+    : null
+  const centre = overResult
+    ? at
+    : previewCentre(searchMode, observer, searchPolygon, draftVertices)
 
   useEffect(() => {
     if (!map) return
-    const centre = previewCentre(searchMode, observer, searchPolygon, draftVertices)
-    setCone(map, centre, radiusKm, azimuth, fov)
-  }, [map, searchMode, observer, searchPolygon, draftVertices, radiusKm, azimuth, fov])
+    const radius = overResult ? Math.min(radiusKm, reachM / 1000) : radiusKm
+    setCone(map, centre, radius, azimuth, fov, overResult)
+  }, [map, centre?.[0], centre?.[1], overResult, reachM, radiusKm, azimuth, fov])
 
-  useRotateHandle(map, previewCentre(searchMode, observer, searchPolygon, draftVertices))
+  useRotateHandle(map, centre ?? (overResult ? middle : null), overResult && !at ? reachM : null)
 
   useEffect(() => {
     if (!map || searchMode !== 'point' || !observer) return
@@ -61,9 +83,14 @@ export default function MapView() {
     return () => void marker.remove()
   }, [map, searchMode, observer])
 
+  // The heatmap shows an area result; its dots are only drawn when asked for.
+  const showPositions = useMapStore((s) => s.showPositions)
+  const drawn = result?.type === 'FeatureCollection'
+    ? (showPositions ? area.result : null)
+    : result
   useEffect(() => {
-    if (map) setResult(map, result)
-  }, [map, result])
+    if (map) setResult(map, drawn)
+  }, [map, drawn])
 
   const goal = useMapStore((s) => s.goal)
   const minScore = useMapStore((s) => s.minScore)
@@ -157,31 +184,13 @@ export default function MapView() {
       <Compass map={map} />
       <HoverTooltip />
       <HeightEditor />
-      {searchMode === 'area' && (
-        <div className="absolute bottom-6 left-1/2 z-10 max-md:bottom-14 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-2 shadow-lg">
-          <span className="text-xs text-zinc-600">
-            {searchPolygon
-              ? 'Area set: adjust or click Calculate'
-              : draftVertices.length < 3
-                ? 'Click the map to add corners'
-                : 'Add more corners or finish the area'}
-          </span>
-          {draftVertices.length >= 3 && (
-            <button
-              onClick={finishArea}
-              className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-            >
-              Finish area
-            </button>
-          )}
-          <button
-            onClick={clearArea}
-            className="rounded bg-zinc-200 px-2.5 py-1 text-xs font-semibold text-zinc-700 hover:bg-zinc-300"
-          >
-            Clear
-          </button>
-        </div>
+      {range && (
+        <p className="pointer-events-none absolute bottom-24 left-1/2 z-10 w-max max-w-[90%] -translate-x-1/2 rounded-full border border-amber-400 bg-amber-50/95 px-3 py-1 text-xs font-semibold text-amber-900 shadow max-md:bottom-32">
+          Colours compare within this area ({Math.round(range[0] * 100)}–
+          {Math.round(range[1] * 100)}%). Green does not mean good.
+        </p>
       )}
+      {searchMode === 'area' && <AreaBar map={map} />}
     </div>
   )
 }

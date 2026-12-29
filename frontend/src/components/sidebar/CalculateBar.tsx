@@ -3,7 +3,10 @@ import { Ban, Play } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { canCalculate, currentRun, isOutdated, useMapStore } from '../../store/useMapStore'
 import { isRunning } from '../../services/jobTracker'
-import { areaLimitError, expectedSeconds, formatDuration } from '../../services/request'
+import {
+  areaLimitError, CROSSING_OUTLINE, expectedSeconds, formatDuration,
+} from '../../services/request'
+import { selfIntersects } from '../../services/geometry'
 
 const UNDO_MS = 10_000
 
@@ -29,7 +32,10 @@ export default function CalculateBar() {
   }, [undo, forgetUndo])
 
   const area = searchMode === 'area'
-  const limitError = area ? areaLimitError(searchPolygon, gridStepM, limits) : null
+  const crossing = useMapStore((s) => selfIntersects(s.draftVertices, false))
+  const limitError = area
+    ? crossing ? CROSSING_OUTLINE : areaLimitError(searchPolygon, gridStepM, limits)
+    : null
   const expected = limitError ? null : expectedSeconds(points, limits.rays_per_s)
   const hint = area
     ? searchPolygon

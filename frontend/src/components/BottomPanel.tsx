@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react'
 import { currentRun, useMapStore, type MapState } from '../store/useMapStore'
 import { download, pointSpot, toGeoJson, toGpx } from '../services/export'
@@ -64,7 +64,7 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
           {result.type === 'PointView' ? (
             <HorizonChart result={result} />
           ) : (
-            <ResultsPanel result={result} />
+            <ResultsPanel />
           )}
         </div>
       )}
@@ -79,6 +79,10 @@ export default function BottomPanel() {
       currentRun(s).result !== null || (s.searchMode === 'point' && s.runs.area.result !== null),
   )
   const [open, setOpen] = useState(true)
+  const selected = useMapStore((s) => s.selected)
+  useEffect(() => {
+    if (selected !== null) setOpen(true)
+  }, [selected])
   if (!shown) return null
 
   return (

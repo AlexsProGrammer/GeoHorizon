@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.8.0] - Unreleased
+Live heatmap and connected workflow (audit 2 plan 07).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. Nothing has to be
+  imported or prepared again.
+
+### Added
+- An area result is shown as a heatmap with 7 colour steps, hatched grey where data is missing. The
+  legend has a palette for colour-blind people, the opacity, “Compare within this area” and, for the
+  far view, colouring by visible area.
+- Click any position to see its score, its skyline in all directions, the highest obstacle and what
+  it is, the visible area, height and path distance. “Best direction here” turns the view to its
+  widest open section, and “Check this spot” calculates it as one place.
+- When less than a tenth of an area is green, a sentence says what blocks it, how far away, and which
+  “Free above” would help.
+- The search area can be edited: drag corners, add and remove them, move the whole area, undo the
+  last corner, use the visible map or a circle around the middle of the map. An outline that crosses
+  itself is reported at once.
+
+### Changed
+- In “Find places”, direction, width and “Free above” apply at once, without calculating. They no
+  longer mark a result as outdated. The height certainty is only shown for the searched view.
+- The dots of an area result are off; “Show positions” in the legend brings them back.
+- The list is headed “Least blocked spots” when even the best one is below 30%.
+- With a result on the map, the view cone is only drawn at the selected position.
+- After a search, the corners of the area can only be dragged after “Edit area”.
+
 ## [0.7.0] - Unreleased
 Stored 360° skylines (audit 2 plan 06).
 

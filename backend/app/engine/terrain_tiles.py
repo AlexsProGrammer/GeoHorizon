@@ -11,6 +11,7 @@ import hashlib
 import io
 import logging
 import os
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,7 +122,7 @@ def render_terrain_tile(
     cache_path = None
     if cache_dir:
         cache_dir_path = Path(cache_dir)
-        cache_dir_path.mkdir(parents=True, exist_ok=True)
+        cache_dir_path.mkdir(parents=True, exist_ok=True)  # one level per dataset
         cache_path = _cache_path(cache_dir_path, [cog_path, *fill_paths], x, y, z)
         if cache_path.exists():
             return cache_path.read_bytes()
@@ -159,13 +160,16 @@ def _to_png(rgb: np.ndarray) -> bytes:
 
 
 def prune_cache(cache_dir: Path) -> None:
-    """Delete cached tiles older than a week."""
+    """Delete cached tiles older than a week, and folders left empty."""
     if not cache_dir.is_dir():
         return
     now = datetime.now(timezone.utc).timestamp()
-    for f in cache_dir.iterdir():
+    for f in cache_dir.rglob("*"):
         try:
             if f.suffix in (".png", ".tmp") and now - f.stat().st_mtime > CACHE_MAXAGE_SECONDS:
                 f.unlink(missing_ok=True)
         except OSError:
             log.warning("Could not delete %s", f, exc_info=True)
+    for folder in cache_dir.iterdir():
+        if folder.is_dir() and not any(folder.iterdir()):
+            shutil.rmtree(folder, ignore_errors=True)

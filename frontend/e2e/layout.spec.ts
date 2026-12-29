@@ -76,7 +76,7 @@ test('a closed data note stays closed for the same code', async ({ page }) => {
 test('typed coordinates set the position, and a reset can be undone', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.maplibregl-ctrl-scale')).toBeVisible() // the map is ready
-  await page.getByRole('textbox', { name: 'Go to coordinates' }).fill(`47°57'36"N 12°35'24"E`)
+  await page.getByRole('textbox', { name: 'Search for a place or coordinates' }).fill(`47°57'36"N 12°35'24"E`)
   await page.keyboard.press('Enter')
   const position = page.getByText('47.96000, 12.59000')
   await expect(position).toBeVisible()

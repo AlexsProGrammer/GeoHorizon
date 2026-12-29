@@ -231,7 +231,7 @@ def db_engine():
 @pytest.fixture
 def db(db_engine):
     with db_engine.begin() as conn:
-        conn.execute(text("TRUNCATE buildings, forests, ways, water, datasets"))
+        conn.execute(text("TRUNCATE buildings, forests, ways, water, places, datasets"))
     return db_engine
 
 

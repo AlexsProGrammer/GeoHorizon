@@ -3,7 +3,8 @@
 Date: 2026-12-28, for version 0.4.1. Based on using the app in Chrome at desktop (1440 × 900) and phone (390 × 844) size. Technical issues such as H6 are described in [audit.md](audit.md).
 
 Done since then (0.5.0) and removed: the layout with a fixed Calculate button, place names, scale bar,
-zoom buttons, hill shading, coordinate search, the phone panel and the message changes. The
+zoom buttons, hill shading, coordinate search, the phone panel and the message changes, and in 0.6.0
+the search for place names. The
 remaining numbers are unchanged.
 
 ## Your decisions
@@ -24,7 +25,7 @@ remaining numbers are unchanged.
 | 5 | Heatmap with finer colours | High | H6 |
 | 6 | Clear answer at the top of each result | High | Visible area from the backend |
 | 7 | Goals set the direction: sun, moon, planets | High | Sun and moon positions |
-| 9 | Search by place name, "my location" | Medium | HTTPS for location |
+| 9 | "My location" | Medium | HTTPS |
 | 10 | Edit the search area | Medium | – |
 | 11 | Better skyline chart | Medium | – |
 | 13 | Red night mode | Medium | – |
@@ -135,7 +136,6 @@ Visible ground   Farthest point   Widest open section   Data checked
 
 ## 6. Map basics
 
-- **Search** for place names from the imported OSM data. Coordinates work already.
 - **Contour lines** from your elevation data (not planned, they need another library).
 - **"My location".** Browsers only allow it over HTTPS or on `localhost`, so from a phone in your network it needs an HTTPS setup.
 

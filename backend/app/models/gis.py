@@ -1,8 +1,9 @@
 from datetime import datetime
+from uuid import uuid4
 
 from geoalchemy2 import Geometry
 from geoalchemy2.shape import from_shape
-from sqlalchemy import BigInteger, DateTime, Float, Integer, String, func
+from sqlalchemy import BigInteger, DateTime, Float, Integer, String, func, select
 from sqlalchemy.dialects.postgresql import JSONB, REAL, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -55,6 +56,21 @@ class Water(_OsmFeature, Base):
     geom = mapped_column(Geometry("MULTIPOLYGON", srid=4326, spatial_index=True))
 
 
+class Place(_OsmFeature, Base):
+    """Names to search for; ``kind`` is city, town, village, hamlet or peak."""
+
+    __tablename__ = "places"
+
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    ele: Mapped[float | None] = mapped_column(REAL, nullable=True)
+    geom = mapped_column(Geometry("POINT", srid=4326, spatial_index=True))
+
+
+def new_version() -> str:
+    return uuid4().hex
+
+
 class Dataset(Base):
     __tablename__ = "datasets"
 
@@ -69,11 +85,19 @@ class Dataset(Base):
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # New at every import: caches of the data carry it in their names.
+    version: Mapped[str] = mapped_column(String, nullable=False, default=new_version)
+
+
+def data_versions(session) -> list[str]:
+    """The versions of everything that is imported."""
+    return list(session.execute(select(Dataset.version).order_by(Dataset.version)).scalars())
 
 
 def upsert_dataset(connection, *, filename: str, coverage, **values) -> None:
     """Insert or replace the ``datasets`` row for ``filename``."""
     values["coverage"] = from_shape(coverage, srid=4326)
+    values["version"] = new_version()
     statement = insert(Dataset).values(filename=filename, **values)
     connection.execute(
         statement.on_conflict_do_update(

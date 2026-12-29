@@ -149,6 +149,12 @@ def valid_outline(path: Path) -> tuple[MultiPolygon, float]:
     return MultiPolygon(parts), float(valid.mean())
 
 
+def output_name(path: Path) -> str:
+    """``area.tif`` and ``area.vrt`` must not overwrite each other."""
+    kind = "_vrt" if path.suffix.lower() == ".vrt" else ""
+    return f"{path.stem}{kind}_cog.tif"
+
+
 def import_elevation(
     engine,
     path: Path,
@@ -158,7 +164,7 @@ def import_elevation(
     role: str | None = None,
     on_progress: Callable[[int, str], None] = lambda progress, step: None,
 ) -> dict:
-    """Write ``<name>_cog.tif`` and register it. The old file survives a failure.
+    """Write ``<name>_cog.tif`` (see ``output_name``) and register it. The old file survives a failure.
 
     ``nodata`` marks an extra missing value. Giving it also keeps zeros, which
     is what coastal data needs.
@@ -166,7 +172,7 @@ def import_elevation(
     path = Path(path)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{path.stem}_cog.tif"
+    out_path = out_dir / output_name(path)
 
     with tempfile.TemporaryDirectory(prefix=".import-", dir=out_dir) as tmp:
         clean, cog = Path(tmp) / "clean.tif", Path(tmp) / "cog.tif"

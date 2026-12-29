@@ -10,7 +10,7 @@ import SearchBox from './components/SearchBox'
 import { useIsPhone } from './hooks/useMediaQuery'
 import { useTaskWebSocket } from './hooks/useTaskWebSocket'
 import { decodeView } from './services/share'
-import { isImporting, useDataStore } from './store/useDataStore'
+import { isBusy, useDataStore } from './store/useDataStore'
 import { useMapStore } from './store/useMapStore'
 
 const IMPORT_POLL_MS = 2000
@@ -29,7 +29,7 @@ function useStartup() {
     return () => window.removeEventListener('hashchange', open)
   }, [])
 
-  const importing = useDataStore((s) => isImporting(s.files))
+  const importing = useDataStore(isBusy)
   useEffect(() => {
     void useDataStore.getState().refresh()
     if (!importing) return

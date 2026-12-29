@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -11,14 +10,13 @@ from typing import Callable
 import numpy as np
 import rasterio
 from pyproj import CRS, Transformer
-from rasterio.enums import Resampling
 from rasterio.transform import from_origin
-from rasterio.warp import reproject
 from shapely.geometry import box
 from shapely.ops import transform as shp_transform
 from sqlalchemy import select
 
 from app.core.settings import PROCESSED_DIR
+from app.engine import prepared
 from app.engine.coverage import coverage_warnings
 from app.engine.dsm_builder import (
     build_dsm,
@@ -27,11 +25,11 @@ from app.engine.dsm_builder import (
     forest_mask,
 )
 from app.engine.geo import DatasetError, resolve_crs
+from app.engine.prepared import FAR_CELL_M
 from app.models.gis import Dataset
 
 # A 30 m tree at this distance covers 0.11 degrees; farther obstacles are ignored.
 NEAR_MARGIN_M = 15_000.0
-FAR_CELL_M = 50.0
 
 
 @dataclass(frozen=True)
@@ -66,22 +64,14 @@ def _grid(data: np.ndarray, transform) -> Grid:
     return Grid(data=data, x0=transform.c, y0=transform.f, cell=transform.a)
 
 
-def _fill_far(far: np.ndarray, far_transform, crs: CRS, path: Path) -> None:
-    """Fill the missing cells of ``far`` from the raster at ``path``."""
-    layer = np.full(far.shape, np.nan, np.float32)
-    with rasterio.open(path) as src:
-        finer = abs(src.transform.a) < FAR_CELL_M and not resolve_crs(src.crs).is_geographic
-        reproject(
-            source=rasterio.band(src, 1),
-            destination=layer,
-            src_crs=resolve_crs(src.crs).to_wkt(),
-            dst_transform=far_transform,
-            dst_crs=crs.to_wkt(),
-            dst_nodata=np.nan,
-            resampling=Resampling.average if finer else Resampling.bilinear,
-            num_threads=os.cpu_count() or 1,
-        )
-    np.copyto(far, layer, where=np.isnan(far))
+def _surface(db, data, transform, crs, area_4326, tree_height, building_height):
+    """``(surface, building mask, dense forest mask)`` from the database."""
+    buildings, forests = fetch_obstacles(db, area_4326)
+    surface, building_mask = build_dsm(
+        data, transform, buildings, forests, crs=crs,
+        tree_height=tree_height, building_height=building_height,
+    )
+    return surface, building_mask, forest_mask(forests, transform, data.shape, crs)
 
 
 def build_terrain_model(
@@ -117,17 +107,30 @@ def build_terrain_model(
     terrain = _grid(data, transform)
     checkpoint()
 
-    to_wgs84 = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
-    near_area = shp_transform(to_wgs84.transform, box(*around(NEAR_MARGIN_M)))
-    buildings, forests = fetch_obstacles(db, near_area)
-    checkpoint()
-    surface, building_mask = build_dsm(
-        data, transform, buildings, forests, crs=crs,
-        tree_height=tree_height, building_height=building_height,
-    )
+    # Only needed to find prepared files; there are none without the folder.
+    processed_dir = Path(processed_dir)
+    index = prepared.load_index(db) if (processed_dir / prepared.DERIVED).is_dir() else None
+    version = index.versions.get(dataset) if index else None
 
-    west, south, east, north = around(horizon_km * 1000.0)
-    shape = (math.ceil((north - south) / FAR_CELL_M), math.ceil((east - west) / FAR_CELL_M))
+    obstacles = None
+    if version and index.obstacles_key:
+        file = prepared.obstacles_path(processed_dir, version, index.obstacles_key)
+        if file.is_file():
+            obstacles = prepared.read_obstacles(file, path, transform, data.shape)
+    if obstacles is not None:
+        surface, building_mask, dense = prepared.compose(
+            data, *obstacles, tree_height, building_height
+        )
+    else:
+        to_wgs84 = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+        near_area = shp_transform(to_wgs84.transform, box(*around(NEAR_MARGIN_M)))
+        surface, building_mask, dense = _surface(
+            db, data, transform, crs, near_area, tree_height, building_height
+        )
+    checkpoint()
+
+    west, south, east, north = prepared.snap_out(*around(horizon_km * 1000.0))
+    shape = (round((north - south) / FAR_CELL_M), round((east - west) / FAR_CELL_M))
     far_transform = from_origin(west, north, FAR_CELL_M, FAR_CELL_M)
     far = np.full(shape, np.nan, np.float32)
     far_names = db.execute(
@@ -137,9 +140,15 @@ def build_terrain_model(
     ).scalars()
     for name in [*far_names, dataset]:
         checkpoint()
-        source = Path(processed_dir) / name
-        if source.is_file():
-            _fill_far(far, far_transform, crs, source)
+        source = processed_dir / name
+        if not source.is_file():
+            continue
+        known = index.versions.get(name) if index else None
+        ready = prepared.prepared_far(processed_dir, source, known, crs) if known else None
+        if ready is not None:
+            prepared.copy_far(far, far_transform, ready)
+        else:
+            prepared.fill_far(far, far_transform, crs, source)
 
     return TerrainModel(
         terrain=terrain,
@@ -148,5 +157,5 @@ def build_terrain_model(
         far=Grid(data=far, x0=west, y0=north, cell=FAR_CELL_M),
         crs=crs,
         warnings=coverage_warnings(db, area_4326),
-        forest_mask=forest_mask(forests, transform, data.shape, crs),
+        forest_mask=dense,
     )

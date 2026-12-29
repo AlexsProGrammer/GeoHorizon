@@ -15,7 +15,7 @@ from shapely.ops import transform as shp_transform
 
 from app.core import jobs, settings
 from app.core.db import SessionLocal
-from app.core.results import delete_result, write_result
+from app.core.results import delete_result, request_key, write_result
 from app.engine.access import filter_positions, load_access
 from app.engine.area_search import (
     SearchCancelled,
@@ -28,17 +28,32 @@ from app.engine.horizon import view_azimuths
 from app.engine.scoring import horizon_warnings
 from app.engine.sightlines import RAY_STEP_DEG, point_view
 from app.engine.terrain_model import TerrainModel, build_terrain_model
+from app.models.gis import data_versions
 from app.worker import celery_app
 from app.worker.job_runner import run_job
 
 
-def _run(job_id: str, calculate: Callable[[str, dict], dict], params: dict) -> None:
+def _remember(job_id: str, kind: str, params: dict, request: str) -> None:
+    """Offer the result to the next equal request."""
+    with SessionLocal() as session:
+        versions = data_versions(session)
+    # Not if the data changed while this was calculated.
+    if request_key(kind, params, versions) == request:
+        jobs.remember_result(request, job_id)
+
+
+def _run(
+    job_id: str, kind: str, calculate: Callable[[str, dict], dict], params: dict,
+    request: str | None,
+) -> None:
     """Calculate, save the result file and record the outcome."""
 
     def work() -> None:
         write_result(job_id, calculate(job_id, params))
         if not jobs.finish(job_id):
             delete_result(job_id)  # cancelled while the file was written
+        elif request is not None:
+            _remember(job_id, kind, params, request)
 
     run_job(job_id, work)
 
@@ -149,10 +164,10 @@ def _point_view(job_id: str, params: dict) -> dict:
 
 
 @celery_app.task(name="viewshed.area_search", soft_time_limit=1800, time_limit=1860, ignore_result=True)
-def run_area_search(job_id: str, params: dict) -> None:
-    _run(job_id, _area_search, params)
+def run_area_search(job_id: str, params: dict, request: str | None = None) -> None:
+    _run(job_id, "area", _area_search, params, request)
 
 
 @celery_app.task(name="viewshed.point_view", soft_time_limit=120, time_limit=150, ignore_result=True)
-def run_point_view(job_id: str, params: dict) -> None:
-    _run(job_id, _point_view, params)
+def run_point_view(job_id: str, params: dict, request: str | None = None) -> None:
+    _run(job_id, "point", _point_view, params, request)

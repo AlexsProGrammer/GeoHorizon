@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.5.0 · [Changelog](./CHANGELOG.md)
+Version 0.6.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -18,8 +18,9 @@ services and has no telemetry.
 - **Find places:** draw a polygon and get a score for a grid of positions in it, with up to 10 best spots.
 - Set direction, width of view (up to 360°) and the height that must be free above the horizon, or
   use a preset. Check distance, tree heights and more are under “Advanced”.
-- Find your way with town, road and peak names, hill shading and a scale bar, or enter coordinates
-  or a map link.
+- Find your way with town, road and peak names, hill shading and a scale bar. Search for a place or
+  peak by name, or enter coordinates or a map link.
+- Delete imported data again, and see where forest data or far terrain is missing.
 - Rate positions by open sky or by how far you can see the landscape.
 - Skip buildings, water and dense forest, and limit the distance to a path.
 - Export spots as GPX or GeoJSON, copy a link, keep favourites.
@@ -86,7 +87,8 @@ You need Docker with Docker Compose. Run all commands from the repository root.
    docker compose --env-file .env -f docker/docker-compose.yml up --build -d
    ```
 4. Open `http://localhost:3002`. A guide lets you import the files on first start; later use
-   **Data** in the sidebar. Import the elevation file and the `.pbf` file.
+   **Data** in the sidebar. Import the elevation file and the `.pbf` file. Afterwards the data is prepared once
+   in the background (“Preparing obstacles”), which makes every later calculation faster.
 
 This is the development setup: the code is reloaded when you change it. The API
 (`http://localhost:8000`, documentation at `/docs`) and the database (`localhost:5436`) listen on
@@ -140,7 +142,21 @@ Measured:
 | Largest search area on a 43 × 44 km file with 5 m cells | 1.9 GB |
 
 A detailed file that extends 15 km beyond a 40 × 40 km search area needs about 5 GB at 5 m cells,
-and a large `.pbf` import can need more. If a worker is stopped for using too much, raise its
+and a large `.pbf` import can need more.
+
+Imports and preparation, measured for one district (the [example](#example-upper-bavaria)) on a
+24-thread computer:
+
+| Step | Time | Peak memory |
+|---|---|---|
+| Elevation, 44 × 43 km with 5 m cells | 10 s | 1.3 GB |
+| OpenStreetMap, 22 MB, 147,000 buildings | 73 s | 1.4 GB |
+| Far terrain, 16 Copernicus tiles (56 MB) | 3 s | – |
+| Preparing all of it | 25 s | 1.2 GB |
+
+The prepared files are in `data/processed/derived/`: about 3 MB of obstacles for this district, and
+up to 4 bytes per 50 × 50 m of terrain (180 MB for the far terrain above). A point view then took
+1–2 s instead of about 10 s, and a repeated one 0.1 s. If a worker is stopped for using too much, raise its
 limit or search a smaller area.
 
 ## Data guide
@@ -167,17 +183,57 @@ The check distance is 100 km by default, usually much more than the detailed fil
 data ends, directions can become unknown and distant mountains are missed. Add a coarser model that
 reaches at least the check distance around your area, for example the Copernicus DEM (30 m or 90 m)
 or [Viewfinder Panoramas](https://viewfinderpanoramas.org/). Import it the same way: files with
-cells of 20 m or more get the role `far` and are only used for the horizon.
+cells of 20 m or more get the role `far` and are only used for the horizon. The data manager says
+when the elevation data covers less than 90% of the check distance around your detailed file.
 
 ### Obstacles (`.pbf`)
 
 Get an OpenStreetMap extract from [Geofabrik](https://download.geofabrik.de/) or
 [BBBike](https://extract.bbbike.org/). **It must cover your whole elevation file.** Outside it the
-app sees no forests or buildings and reports this. Import several files if needed; importing a file
-again replaces its earlier content.
+app sees no forests or buildings and reports this, and the data manager warns when less than 90% of
+the elevation data is covered. Import several files if needed; importing a file again replaces its
+earlier content.
+
+What an extract covers is worked out from its content: cells of about 2 × 1.5 km that hold any
+object, with small gaps closed. If you have the boundary the extract was cut with, put it next to it
+as `<name>.poly` (for `town.osm.pbf`: `town.poly`), and it is used instead.
 
 Forests, scrub, tree rows, hedges, single trees and buildings are obstacles. Paths, roads and water
-are used to find reachable positions.
+are used to find reachable positions, and names of places and peaks for the search.
+
+### Example: Upper Bavaria
+
+For an elevation file of about 44 × 43 km between Traunstein and Wasserburg. Change the numbers to
+your own area; `gdalinfo your_file.tif` shows its corners.
+
+**Forests and buildings.** Take the
+[Upper Bavaria extract](https://download.geofabrik.de/europe/germany/bayern/oberbayern.html) (about
+250 MB) and cut it to your elevation file, as west,south,east,north:
+
+```bash
+sudo apt install -y osmium-tool
+osmium extract --bbox 12.38,47.68,13.01,48.10 --set-bounds \
+  oberbayern-latest.osm.pbf -o data/import/district.osm.pbf     # about 22 MB
+```
+
+**Far terrain.** For 100 km around that area, the 90 m Copernicus DEM needs 16 tiles (80 MB). Put
+them into the coordinate system of your detailed file:
+
+```bash
+mkdir copernicus && cd copernicus
+for lat in 46 47 48 49; do for lon in 011 012 013 014; do
+  n=Copernicus_DSM_COG_30_N${lat}_00_E${lon}_00_DEM
+  curl -fO https://copernicus-dem-90m.s3.amazonaws.com/$n/$n.tif
+done; done
+gdalbuildvrt far.vrt *.tif
+gdalwarp -t_srs EPSG:25832 -tr 90 90 -r bilinear -co COMPRESS=DEFLATE -co TILED=YES \
+  far.vrt ../data/import/far_terrain.tif                          # about 56 MB
+```
+
+### Deleting data
+
+The bin next to an imported file under **Data** removes it, with everything made from it. The file in
+`data/import/` stays, so it can be imported again. `area.tif` and `area.vrt` are stored separately.
 
 ### Base map (`.pmtiles`)
 
@@ -230,10 +286,11 @@ production setup publishes port 3002 only.
 
 | Endpoint | Behaviour |
 |---|---|
-| `GET /ingest/scan` | Files in `data/import/`, each with its latest job (kept 24 hours) or `null` |
+| `GET /ingest/scan` | `files` in `data/import/`, each with its latest job (kept 24 hours) or `null`; `preparing` is the latest preparation job or `null` |
 | `POST /ingest/start` | Imports one file: `{ "filename": "town.pbf" }`. 409 while it is already being imported |
 | `GET /ingest/status/{task_id}` | `state` (`QUEUED`, `RUNNING`, `SUCCESS`, `FAILURE`), `progress`, `step`, `result`, `error`; 404 if unknown |
-| `GET /ingest/datasets` | Imported datasets with kind, role, CRS, cell size, size, date and coverage |
+| `GET /ingest/datasets?horizon_km=` | Imported datasets with kind, role, CRS, cell size, size, date and coverage, and `warnings` about missing data for that check distance (default 100) |
+| `DELETE /ingest/datasets/{filename}` | Removes one dataset and what was made from it; 404 if unknown, 409 while an import runs |
 
 For elevation files `POST /ingest/start` also accepts `crs` (e.g. `EPSG:25832`, required when the
 file has none), `nodata` (an extra value for missing cells; giving it keeps zeros) and `role`
@@ -265,7 +322,9 @@ A point adds `lat`, `lng` and `display_spacing_m`. An area adds `search_area` (G
 WGS84) and `grid_step_m`, and optionally `skip_buildings_water` (default `true`),
 `skip_dense_forest` (default `false`) and `max_path_distance_m` (default `null`, at most 1000).
 
-The answer is 202 with `{ "task_id": "…", "warnings": [] }`.
+The answer is 202 with `{ "task_id": "…", "warnings": [] }`. If the same request was answered before
+and no data was imported or deleted since, the `task_id` of that finished job is returned (for up to
+24 hours).
 
 | Endpoint | Behaviour |
 |---|---|
@@ -289,6 +348,7 @@ spacing used in `meta.display_spacing_m`. Results are kept in
 | Endpoint | Behaviour |
 |---|---|
 | `GET /viewshed/datasets` | Elevation datasets with their coverage, the area limits and the measured speed (`limits.rays_per_s`) |
+| `GET /viewshed/places?q=&limit=10` | `places` (`name`, `kind`, `ele`, `lng`, `lat`): names starting with `q` first, then those containing it |
 | `GET /viewshed/elevation?lng=&lat=&dataset=` | `{ "elevation": 576.67 }`, or `null` without data |
 | `GET /viewshed/terrain/{dataset}/{z}/{x}/{y}.png` | Terrain-RGB tile for the 3D terrain |
 | `GET /viewshed/obstacles/{z}/{x}/{y}.pbf` | Vector tile (zoom ≥ 12) with the layers `vegetation` and `buildings` |

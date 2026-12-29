@@ -299,7 +299,7 @@ def test_ways_and_water_are_imported_and_read_back(db, town):  # noqa: F811
 
     assert summary["counts"]["way"] == 1 and summary["counts"]["water"] == 1
     with sessionmaker(db)() as session:
-        inside = access.load_access(session, box(11.99, 47.99, 12.03, 48.02), UTM32)
+        inside = access.load_access(session, box(12.001, 48.001, 12.019, 48.009), UTM32)
         outside = access.load_access(session, box(20.0, 50.0, 20.1, 50.1), UTM32)
 
     assert len(inside.ways) == 1 and len(inside.water) == 1 and inside.warnings == []

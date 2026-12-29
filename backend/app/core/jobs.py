@@ -28,6 +28,7 @@ class JobState(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+IMPORT_KINDS = ("import", "prepare")  # run by the import worker
 FINAL_STATES = frozenset({JobState.SUCCESS, JobState.FAILURE, JobState.CANCELLED})
 
 client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
@@ -100,6 +101,40 @@ def remember_import(filename: str, job_id: str) -> None:
     client.set(f"import:{filename}", job_id, ex=JOB_TTL_S)
 
 
+def active_imports() -> bool:
+    """Whether any file is being imported or waiting for it."""
+    names = (name.removeprefix("import:") for name in client.scan_iter("import:*"))
+    jobs = (import_job(name) for name in names)
+    return any(job is not None and job["state"] not in FINAL_STATES for job in jobs)
+
+
+def calculation_running() -> bool:
+    records = (current(name.removeprefix("job:")) for name in client.scan_iter("job:*"))
+    return any(
+        job is not None and job["state"] == JobState.RUNNING and job["kind"] in ("point", "area")
+        for job in records
+    )
+
+
+def remember_preparation(job_id: str) -> None:
+    client.set("prepare", job_id, ex=JOB_TTL_S)
+
+
+def preparation_job() -> dict | None:
+    """The latest preparation of imported data."""
+    job_id = client.get("prepare")
+    return current(job_id) if job_id else None
+
+
+def remember_result(request: str, job_id: str) -> None:
+    client.set(f"request:{request}", job_id, ex=JOB_TTL_S)
+
+
+def result_job(request: str) -> str | None:
+    """The job that already answered this request."""
+    return client.get(f"request:{request}")
+
+
 def import_job(filename: str) -> dict | None:
     """The latest import job of a file in the import folder."""
     job_id = client.get(f"import:{filename}")
@@ -159,11 +194,11 @@ def current(job_id: str) -> dict | None:
     """
     job = get(job_id)
     if job is not None and job["state"] == JobState.QUEUED:
-        queue = IMPORT_QUEUE if job["kind"] == "import" else CALCULATION_QUEUE
+        queue = IMPORT_QUEUE if job["kind"] in IMPORT_KINDS else CALCULATION_QUEUE
         return {**job, "worker_available": worker_available(queue)}
     if job is None or job["state"] != JobState.RUNNING:
         return job
-    cutoff = time.time() - (IMPORT_STALE_S if job["kind"] == "import" else JOB_STALE_S)
+    cutoff = time.time() - (IMPORT_STALE_S if job["kind"] in IMPORT_KINDS else JOB_STALE_S)
     if job["updated_at"] >= cutoff:
         return job
     _change(

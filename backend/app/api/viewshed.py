@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import math
+from typing import Annotated
 from uuid import UUID
 
 import numpy as np
 import rasterio
 import redis
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from geoalchemy2.shape import to_shape
 from pyproj import Transformer
@@ -20,11 +21,11 @@ from sqlalchemy import select, text
 from app.api.schemas import AreaSearchRequest, PointRequest
 from app.core import jobs, settings
 from app.core.db import SessionLocal
-from app.core.results import delete_result, result_path
+from app.core.results import delete_result, request_key, result_path
 from app.engine.coverage import coverage_warnings
 from app.engine.geo import resolve_crs
 from app.engine.terrain_tiles import render_terrain_tile
-from app.models.gis import Dataset
+from app.models.gis import Dataset, data_versions
 from app.worker import celery_app
 from app.worker.viewshed_tasks import run_area_search, run_point_view
 
@@ -76,10 +77,26 @@ def _check_area(dataset: Dataset, area, grid_step_m: float) -> None:
         )
 
 
-def _submit(kind: str, task, params: dict, warnings: list[dict]) -> dict:
+def _finished(request: str) -> str | None:
+    """A successful job for this request whose result is still there."""
+    try:
+        job_id = jobs.result_job(request)
+        job = jobs.get(job_id) if job_id else None
+    except redis.RedisError:
+        return None
+    if job is None or job["state"] != jobs.JobState.SUCCESS or not result_path(job_id).is_file():
+        return None
+    return job_id
+
+
+def _submit(kind: str, task, params: dict, versions: list[str], warnings: list[dict]) -> dict:
+    request = request_key(kind, params, versions)
+    finished = _finished(request)
+    if finished is not None:
+        return {"task_id": finished, "warnings": warnings}
     job_id = jobs.create(kind)
     try:
-        task.apply_async(args=[job_id, params], task_id=job_id)
+        task.apply_async(args=[job_id, params, request], task_id=job_id)
     except Exception:
         log.exception("Could not queue job %s", job_id)
         jobs.fail(job_id, "The calculation could not be queued.")
@@ -95,7 +112,8 @@ def point_view(payload: PointRequest):
         if not to_shape(dataset.coverage).intersects(position):
             raise _invalid("The position is outside the elevation data.")
         warnings = coverage_warnings(session, position)
-    return _submit("point", run_point_view, payload.model_dump(), warnings)
+        versions = data_versions(session)
+    return _submit("point", run_point_view, payload.model_dump(), versions, warnings)
 
 
 @router.post("/area-search", status_code=202)
@@ -107,7 +125,8 @@ def area_search(payload: AreaSearchRequest):
             raise _invalid("The search area is outside the elevation data.")
         _check_area(dataset, area, payload.grid_step_m)
         warnings = coverage_warnings(session, area)
-    return _submit("area", run_area_search, payload.model_dump(), warnings)
+        versions = data_versions(session)
+    return _submit("area", run_area_search, payload.model_dump(), versions, warnings)
 
 
 def _job(job_id: UUID) -> dict:
@@ -207,6 +226,42 @@ def elevation(lng: float, lat: float, dataset: str | None = None):
     return {"elevation": _sample(settings.PROCESSED_DIR / name, lng, lat)}
 
 
+PLACE_KINDS = ("city", "town", "village", "hamlet", "peak")  # most important first
+
+_PLACES = text("""
+    SELECT name, kind, ele, ST_X(geom) AS lng, ST_Y(geom) AS lat, osm_type, osm_id
+    FROM places
+    WHERE name ILIKE :contains
+    ORDER BY name ILIKE :starts DESC, array_position(CAST(:kinds AS text[]), kind), name
+    LIMIT :limit
+""")
+
+
+@router.get("/places")
+def places(
+    q: Annotated[str, Query(max_length=100)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+):
+    """Places and peaks whose name starts with ``q``, then those containing it."""
+    term = q.strip()
+    if not term or "\x00" in term:
+        return {"places": []}
+    term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with SessionLocal() as session:
+        rows = session.execute(_PLACES, {
+            "contains": f"%{term}%", "starts": f"{term}%", "kinds": list(PLACE_KINDS),
+            # Some twice: overlapping files hold the same places.
+            "limit": limit * 3,
+        }).all()
+    found = {}
+    for row in rows:
+        found.setdefault((row.osm_type, row.osm_id), {
+            "name": row.name, "kind": row.kind, "ele": row.ele,
+            "lng": row.lng, "lat": row.lat,
+        })
+    return {"places": list(found.values())[:limit]}
+
+
 # Below this zoom a tile would hold too many objects to draw.
 OBSTACLE_MIN_ZOOM = 12
 
@@ -247,7 +302,8 @@ def terrain_tile(dataset: str, z: int, x: int, y: int):
         raise HTTPException(status_code=404, detail="No such tile")
     with SessionLocal() as session:
         rows = _elevation_datasets(session)
-    if not any(row.filename == dataset for row in rows):
+    selected = next((row for row in rows if row.filename == dataset), None)
+    if selected is None:
         raise HTTPException(status_code=404, detail="Unknown elevation dataset")
     far = [
         str(settings.PROCESSED_DIR / row.filename)
@@ -256,7 +312,8 @@ def terrain_tile(dataset: str, z: int, x: int, y: int):
     ]
     png = render_terrain_tile(
         str(settings.PROCESSED_DIR / dataset), x, y, z,
-        cache_dir=str(settings.TERRAIN_CACHE_DIR), fill_paths=far,
+        # One folder per dataset version, so its tiles can be removed together.
+        cache_dir=str(settings.TERRAIN_CACHE_DIR / selected.version), fill_paths=far,
     )
     if png is None:
         raise HTTPException(status_code=404, detail="Terrain tile could not be rendered")

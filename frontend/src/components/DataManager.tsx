@@ -1,10 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 import { isImporting, useDataStore } from '../store/useDataStore'
+import { useMapStore } from '../store/useMapStore'
 import type { ImportFile, ImportedDataset } from '../services/api'
 import { isRunning } from '../services/jobTracker'
+import { warningText } from '../services/warnings'
 import { buttonClass } from './ResultsPanel'
 
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(bytes < 1e7 ? 1 : 0)} MB`
+export const DATA_GUIDE_URL = 'https://github.com/AlexsProGrammer/GeoHorizon#data-guide'
+
+export function DataGuideLink() {
+  return (
+    <a href={DATA_GUIDE_URL} target="_blank" rel="noreferrer" className="underline">
+      Data guide
+    </a>
+  )
+}
+
 const inputClass = 'rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs text-zinc-800'
 
 /** One file of ``data/import`` with its options and the progress of its import. */
@@ -77,6 +90,7 @@ export function ImportList() {
   const files = useDataStore((s) => s.files)
   const error = useDataStore((s) => s.error)
   const refresh = useDataStore((s) => s.refresh)
+  const preparing = useDataStore((s) => s.preparing)
   const importing = isImporting(files)
 
   return (
@@ -90,6 +104,19 @@ export function ImportList() {
         </ul>
       ) : (
         <p className="text-zinc-500">No files in data/import.</p>
+      )}
+      {preparing && isRunning(preparing.state) && (
+        <div role="status">
+          <p className="text-zinc-600">
+            {preparing.state === 'QUEUED' ? 'Preparing the data for faster results' : preparing.step}
+          </p>
+          <progress value={preparing.progress} max={100} className="h-1.5 w-full accent-emerald-600" />
+        </div>
+      )}
+      {preparing?.state === 'FAILURE' && (
+        <p className="break-words text-amber-700">
+          Preparing failed, so calculations are slower: {preparing.error}
+        </p>
       )}
       <button onClick={() => void refresh()} className={`${buttonClass} self-start`}>
         {importing ? 'Importing…' : 'Look for new files'}
@@ -110,6 +137,37 @@ function datasetDetails(d: ImportedDataset): string {
     .join(' · ')
 }
 
+/** An imported file, with the button that removes it. */
+function DatasetRow({ dataset }: { dataset: ImportedDataset }) {
+  const remove = useDataStore((s) => s.remove)
+  const importing = useDataStore((s) => isImporting(s.files))
+  const { filename, size_bytes: size } = dataset
+
+  function confirmRemove() {
+    const named = size === null ? filename : `${filename} (${megabytes(size)})`
+    const kept = 'The file in data/import stays.'
+    if (window.confirm(`Delete the imported data of ${named}?\n${kept}`)) void remove(filename)
+  }
+
+  return (
+    <li className="flex items-start gap-2">
+      <span className="min-w-0 flex-1">
+        <span className="break-all font-medium text-zinc-800">{filename}</span>
+        <span className="block text-zinc-500">{datasetDetails(dataset)}</span>
+      </span>
+      <button
+        onClick={confirmRemove}
+        disabled={importing}
+        aria-label={`Delete ${filename}`}
+        title={importing ? 'Wait until the import is finished' : 'Delete'}
+        className="rounded p-1 text-zinc-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 max-md:p-3"
+      >
+        <Trash2 size={14} />
+      </button>
+    </li>
+  )
+}
+
 const LAYER_TOGGLES = [
   ['showElevation', 'Elevation coverage'],
   ['showObstacleCoverage', 'Obstacle coverage'],
@@ -119,19 +177,30 @@ const LAYER_TOGGLES = [
 export default function DataManager() {
   const imported = useDataStore((s) => s.imported)
   const state = useDataStore()
+  const horizonKm = useMapStore((s) => s.horizonKm)
+  const { refresh } = state
+
+  // What is missing depends on the check distance.
+  useEffect(() => void refresh(), [horizonKm, refresh])
 
   return (
     <div className="flex flex-col gap-3 text-xs">
       <ImportList />
+      {state.warnings.length > 0 && (
+        <ul className="flex flex-col gap-1 rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+          {state.warnings.map((warning) => (
+            <li key={`${warning.code} ${String(warning.params?.filename)}`}>
+              {warningText(warning)} <DataGuideLink />
+            </li>
+          ))}
+        </ul>
+      )}
       <div>
         <h3 className="mb-1 font-semibold text-zinc-700">Imported</h3>
         {imported.length ? (
           <ul className="flex flex-col gap-1">
             {imported.map((d) => (
-              <li key={d.filename}>
-                <span className="break-all font-medium text-zinc-800">{d.filename}</span>
-                <span className="block text-zinc-500">{datasetDetails(d)}</span>
-              </li>
+              <DatasetRow key={d.filename} dataset={d} />
             ))}
           </ul>
         ) : (

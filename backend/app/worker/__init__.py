@@ -51,10 +51,20 @@ def clean_up() -> None:
     prune_cache(settings.TERRAIN_CACHE_DIR)
 
 
+def _remove_stale_files() -> None:
+    """Prepared files of replaced data, once no calculation can still use them."""
+    from app.core.db import engine
+    from app.engine.prepared import remove_stale
+
+    if not jobs.calculation_running():
+        remove_stale(engine, settings.PROCESSED_DIR, settings.TERRAIN_CACHE_DIR)
+
+
 def _clean_up_forever() -> None:
     while True:
         try:
             clean_up()
+            _remove_stale_files()
         except Exception:
             logging.getLogger(__name__).warning("Cleaning up failed", exc_info=True)
         time.sleep(settings.CLEANUP_INTERVAL_S)

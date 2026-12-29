@@ -452,7 +452,7 @@ def test_imports_have_their_own_queue():
 def test_a_missing_import_folder_is_empty(client, tmp_path, monkeypatch):
     monkeypatch.setattr(ingest, "IMPORT_DIR", tmp_path / "missing")
 
-    assert client.get("/ingest/scan").json() == {"files": []}
+    assert client.get("/ingest/scan").json() == {"files": [], "preparing": None}
 
 
 def test_the_cleanup_also_prunes_the_terrain_cache(data):

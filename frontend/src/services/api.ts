@@ -115,7 +115,7 @@ export type JobState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE' | 'CANCELLED
 
 export interface JobRecord {
   id: string
-  kind: 'point' | 'area' | 'import'
+  kind: 'point' | 'area' | 'import' | 'prepare'
   state: JobState
   progress: number
   step: string
@@ -222,13 +222,34 @@ export interface ImportedDataset {
   imported_at: string
 }
 
-export const scanImports = () => request<{ files: ImportFile[] }>('/ingest/scan')
+export interface Place {
+  name: string
+  kind: 'city' | 'town' | 'village' | 'hamlet' | 'peak'
+  ele: number | null
+  lng: number
+  lat: number
+}
+
+export const searchPlaces = (text: string, signal?: AbortSignal) =>
+  request<{ places: Place[] }>(`/viewshed/places?q=${encodeURIComponent(text)}&limit=8`, {
+    signal,
+  })
+
+export const scanImports = () =>
+  request<{ files: ImportFile[]; preparing?: JobRecord | null }>('/ingest/scan')
 
 export const startImport = (options: ImportOptions) =>
   post<{ task_id: string }>('/ingest/start', options)
 
-export const fetchImportedDatasets = () =>
-  request<{ datasets: ImportedDataset[] }>('/ingest/datasets')
+export const fetchImportedDatasets = (horizonKm: number) =>
+  request<{ datasets: ImportedDataset[]; warnings?: Warning[] }>(
+    `/ingest/datasets?horizon_km=${horizonKm}`,
+  )
+
+export const deleteDataset = (filename: string) =>
+  request<{ deleted: string }>(`/ingest/datasets/${encodeURIComponent(filename)}`, {
+    method: 'DELETE',
+  })
 
 /** Absolute, because MapLibre loads vector tiles in a worker. */
 export const obstacleTileUrl = (version: string) =>

@@ -9,6 +9,12 @@ const DIRECTIONS = [
 export const OBSTACLE_WARNINGS = ['NO_OBSTACLE_DATA', 'PARTIAL_OBSTACLE_DATA']
 
 export function warningText({ code, message, params }: Warning): string {
+  if (code === 'PARTLY_WITHOUT_OBSTACLES') {
+    return `${message} Elsewhere trees are not considered. Import a larger .pbf file.`
+  }
+  if (code === 'NO_FAR_TERRAIN') {
+    return `${message} Distant mountains may be missed. Add far terrain.`
+  }
   if (code === 'NO_OBSTACLE_DATA') return `${message} Trees are not considered.`
   const km = params?.min_checked_km
   if (code !== 'HORIZON_DATA_LIMITED' || typeof km !== 'number') return message

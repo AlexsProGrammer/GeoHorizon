@@ -39,7 +39,8 @@ def crop_dem_window(cog_path: str, bbox: tuple) -> tuple[np.ndarray, Any, Any]:
     ``(elevation_array, affine_transform, crs)``. Raises ``OutsideDatasetError``
     when ``bbox`` does not overlap the raster.
     """
-    with rasterio.open(cog_path) as src:
+    # Unpacking the blocks is most of the time, and they are independent.
+    with rasterio.open(cog_path, num_threads="all_cpus") as src:
         w = from_bounds(*bbox, transform=src.transform)
         c0 = max(math.floor(w.col_off), 0)
         r0 = max(math.floor(w.row_off), 0)
@@ -102,7 +103,9 @@ def _rasterize_obstacles(
         gdf = gdf.to_crs(crs)
 
     if "estimated_height" in gdf.columns:
-        heights = pd.to_numeric(gdf["estimated_height"]).fillna(default_height).to_numpy(float)
+        # Known heights in steps of 0.1 m, as the prepared raster stores them.
+        known = pd.to_numeric(gdf["estimated_height"]).astype(float).round(1)
+        heights = known.fillna(default_height).to_numpy(float)
     else:
         heights = np.full(len(gdf), float(default_height))
     thin = gdf["kind"].isin(THIN_KINDS).to_numpy() if "kind" in gdf.columns else np.zeros(len(gdf), bool)

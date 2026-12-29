@@ -22,6 +22,7 @@ from app.core.settings import (
     TILES_DIR,
 )
 from app.engine.terrain_tiles import prune_cache
+from app.worker.ingestion_tasks import queue_preparation
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -38,10 +39,12 @@ def run_migrations() -> None:
 async def lifespan(app: FastAPI):
     run_migrations()
     prune_cache(TERRAIN_CACHE_DIR)
+    # Data imported before an upgrade has no prepared files yet.
+    queue_preparation()
     yield
 
 
-app = FastAPI(title="GeoHorizon API", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="GeoHorizon API", version="0.6.0", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(_: Request, error: RequestValidationError):

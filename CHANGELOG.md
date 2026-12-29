@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0] - Unreleased
+Prepared terrain and data management (audit 2 plan 04).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. The database is
+  migrated automatically, and already imported data is prepared in the background.
+- Import your `.pbf` files again. Only then can you search for places, and only then is their
+  coverage worked out from their content.
+- A `.vrt` file is now stored as `<name>_vrt_cog.tif`. Importing one again therefore adds a second
+  dataset; delete the old one.
+
+### Added
+- The slow preparation of the data happens once after an import. A point view took 1–2 s instead of
+  about 10 s on a district, with identical results.
+- A repeated calculation returns its earlier result at once, until data is imported or deleted.
+- Imported data can be deleted.
+- The search box finds places and peaks by name.
+- The data manager warns when forest and building data covers less than 90% of the elevation data,
+  and when elevation data does not reach the check distance.
+- A `<name>.poly` file next to a `.pbf` file sets what it covers.
+- A worked example for Upper Bavaria in the data guide.
+- API: `DELETE /ingest/datasets/{filename}`, `GET /viewshed/places`, `warnings` in
+  `GET /ingest/datasets` and `preparing` in `GET /ingest/scan`.
+
+### Changed
+- What an OpenStreetMap file covers is no longer the rectangle in its header, but the cells that hold
+  objects. Areas without data are now reported.
+- Known obstacle heights are used in steps of 0.1 m.
+- The coarse far terrain is aligned to multiples of 50 m, so distant angles can differ very slightly
+  from before.
+
+### Fixed
+- `area.tif` and `area.vrt` overwrote each other.
+- At the edge of an elevation file, the far terrain could hold heights where the file has no data.
+
 ## [0.5.0] - Unreleased
 Layout, map basics and messages (audit 2 plan 03).
 

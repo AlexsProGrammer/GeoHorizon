@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -11,7 +11,7 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 What still stands between you and useful answers:
 
 1. **The input data.** Forest heights are a guess (30 m), and that guess decides most of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
-2. **Every change starts from zero.** Turning the cone or changing the target altitude recalculates everything, and nothing is cached (H6, M1).
+2. **Every change means a new calculation.** Turning the cone or changing the target altitude recalculates the whole skyline (H6, M1).
 
 ### How to read this
 
@@ -26,10 +26,8 @@ What still stands between you and useful answers:
 | H1 | The assumed tree height decides most of the result | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
 | H6 | Changing direction or target recalculates everything | Architecture |
-| M1 | Nothing is cached | Speed |
+| M1 | Skylines are not cached | Speed |
 | M3 | Scores near the edge of the data are too low | Calculation |
-| M9 | OSM coverage can be reported too large | Data |
-| M10 | Datasets cannot be deleted | Data |
 
 ---
 
@@ -59,13 +57,13 @@ At a target of 2°, a 30 m forest blocks the view up to about 800 m away. This i
 
 ### H2. Your data has to be imported again and covers too little [Tested]
 
-This needs you, not a code change:
+This needs you, not a code change. The app now warns about both gaps in the data manager.
 
-- **The database folder is empty.** The app lists no dataset until you import both files again. In a test copy this took about 10 seconds and worked.
-- **`traunreut.pbf` covers about 94 km² of the 1,450 km² with elevation data (6%).** Outside it the app sees no trees or buildings. It warns about this, but the scores are too good. Your saved position 47.84367, 12.65061 is outside.
+- **Import your files again.** Import the elevation file and the `.pbf` file.
+- **`traunreut.pbf` covers about 94 km² of the 1,450 km² with elevation data (6%).** Outside it the app sees no trees or buildings, so the scores there are too good. Your saved position 47.84367, 12.65061 is outside.
 - **There is no far terrain.** The check distance is 100 km, but your file is 44 × 43 km. In the tests the shortest checked direction was 8–12 km, so distant mountains are missed.
 
-**Fix:** import an OSM extract for the whole elevation file and a coarse far terrain model, as described in the [data guide](README.md#data-guide).
+**Fix:** follow the [worked example](README.md#example-upper-bavaria) in the data guide.
 
 ### H6. Changing direction or target recalculates everything [Tested]
 
@@ -84,33 +82,13 @@ The slow part is finding the skyline. Direction, width and target altitude only 
 
 ## Medium: speed and caching
 
-### M1. Nothing is cached [Tested]
+### M1. Skylines are not cached [Tested]
 
-Each calculation loads and prepares the same terrain again. A point view took 3.8 s, and the identical request again 3.5 s. Where the time goes:
+Terrain and obstacles are now prepared at import, and an identical request returns its earlier result. A search that overlaps an earlier one still calculates every position again.
 
-| Step | Time |
-|---|---|
-| Combine terrain with forests and buildings | 1.4–1.7 s |
-| Prepare the coarse 100 km terrain | 1.5 s |
-| Read elevation | 0.4–0.5 s |
-| Forest mask | 0.3 s |
-| Load obstacles from the database | 0.2 s |
-| **Calculate the view and dots** (10 km, 360°) | **1.0–1.1 s** |
+**Fix:** store the skyline of each position (see H6).
 
-**What to cache, in this order:**
-
-| Cache | Where | Saves |
-|---|---|---|
-| Coarse terrain (50 m) | File, written once at import | About 1.5 s per calculation |
-| Obstacle heights as a raster | File, written once at import. Mark cells of unknown height, so the default stays adjustable | About 2 s per calculation |
-| Last terrain model | Memory of the worker, 1–2 areas (about 400 MB each) | Almost all loading time for nearby points |
-| Finished results | Existing result folder, found by a hash of the request | The whole calculation when repeated |
-| Skylines per position | New table or files (see H6) | Repeated and overlapping searches |
-
-Rules that make this safe:
-
-- Each key must include the import time of the elevation and OSM data, so a new import never uses old values.
-- The skyline key also needs tree, building and observer height and the check distance.
+- The key must include the data versions, the engine version, tree, building and observer height and the check distance.
 - **Use a fixed grid.** Today the grid starts at the corner of each polygon ([area_search.py](backend/app/engine/area_search.py), `sample_grid_points`), so two overlapping searches never share a position. Align it to multiples of the grid step.
 
 ---
@@ -130,22 +108,6 @@ A blocked direction always counts, but an open one becomes "unknown" when the da
 In a real 40° search, 50 of 1,390 positions had some unknown directions, and for 7 the score could be more than 10 points too low.
 
 **Fix:** return a range, for example "0–40% open", or show the position as grey when the unknown part could change its colour.
-
-### M9. OSM coverage can be reported too large [Code]
-
-**Where:** [vector_import.py:59](backend/app/worker/vector_import.py#L59)
-
-Coverage comes from the rectangle in the file header. Regional extracts are usually cut along a border, so the corners of that rectangle hold no data. There the app sees no trees and does not warn. This matters once you import a larger extract (H2).
-
-**Fix:** use the extract's boundary file (`.poly`) if there is one, or estimate coverage from cells that contain objects.
-
-### M10. Datasets cannot be deleted [Code]
-
-**Where:** [ingest.py](backend/app/api/ingest.py)
-
-There is no way to remove an imported file, so an outdated OSM extract stays active. Also, `area.tif` and `area.vrt` overwrite each other because both become `area_cog.tif`.
-
-**Fix:** add a delete button that also removes the file, rows and caches. Include the file type in the stored name.
 
 ---
 
@@ -175,8 +137,7 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
 | Step | What | Issues |
 |---|---|---|
-| 2 | Import better data | H2, M9, M10 |
-| 3 | Write the coarse terrain and obstacle heights at import, keep the last model in memory | M1 |
+| 2 | Import better data | H2 |
 | 4 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
 | 5 | Support a measured surface model, then do the field check | H1 |
 | 6 | Rebuild the interface on top of this | uiUX.md |

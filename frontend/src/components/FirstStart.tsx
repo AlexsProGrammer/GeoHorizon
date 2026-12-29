@@ -1,5 +1,5 @@
 import { useMapStore } from '../store/useMapStore'
-import { ImportList } from './DataManager'
+import { DataGuideLink, ImportList } from './DataManager'
 
 /** Shown on the map while there is no elevation data to calculate with. */
 export default function FirstStart() {
@@ -18,8 +18,15 @@ export default function FirstStart() {
           Add an OpenStreetMap extract (<b>.pbf</b>) of the same region, for forests, buildings,
           paths and water. Without it, trees are not considered.
         </li>
-        <li>Import both below. Large files take several minutes.</li>
+        <li>
+          For distant mountains, add a coarse elevation file that reaches 100 km around (“far
+          terrain”).
+        </li>
+        <li>Import the files below. Large ones take several minutes.</li>
       </ol>
+      <p className="mb-2 text-xs text-zinc-600">
+        Where to get them: <DataGuideLink />
+      </p>
       <ImportList />
     </div>
   )

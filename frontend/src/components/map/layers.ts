@@ -274,12 +274,12 @@ export function setDataLayers(
     show.showObstacleCoverage ? coverageOf(datasets, 'obstacles') : null,
   )
 
-  // A new import changes the version, so that cached tiles are not shown.
+  // An import or a deletion changes the version, so that cached tiles are not shown.
   const version = datasets
     .filter((d) => d.kind === 'obstacles')
     .map((d) => d.imported_at)
     .sort()
-    .pop() ?? ''
+    .join(',')
   const source = `gh-obstacles-${version}`
   const present = map.getLayer(OBSTACLE_LAYERS[0].id)
   if (present && (!show.showObstacles || present.source !== source)) {

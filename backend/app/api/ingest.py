@@ -1,20 +1,24 @@
 import logging
+import shutil
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from geoalchemy2.shape import to_shape
 from pydantic import BaseModel
 from pyproj import CRS
 from pyproj.exceptions import CRSError
 from shapely.geometry import mapping
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from app.core import jobs
-from app.core.db import SessionLocal
+from app.core import jobs, settings
+from app.core.db import SessionLocal, engine
 from app.core.settings import IMPORT_DIR, PROCESSED_DIR
-from app.models.gis import Dataset
+from app.engine import prepared
+from app.engine.coverage import data_warnings
+from app.models.gis import Building, Dataset, Forest, Place, Water, Way
+from app.worker import ingestion_tasks
 from app.worker.ingestion_tasks import (
     SUPPORTED_EXTS,
     process_elevation_file,
@@ -63,7 +67,8 @@ def scan():
                 "job": jobs.import_job(path.name),
             }
             for path in _importable()
-        ]
+        ],
+        "preparing": jobs.preparation_job(),
     }
 
 
@@ -107,10 +112,12 @@ def _size_bytes(row: Dataset) -> int | None:
 
 
 @router.get("/datasets")
-def datasets():
+def datasets(horizon_km: Annotated[float, Query(ge=5, le=200)] = 100.0):
+    """The imported data, and what is missing for this check distance."""
     with SessionLocal() as session:
         rows = session.execute(select(Dataset).order_by(Dataset.filename)).scalars().all()
         return {
+            "warnings": data_warnings(rows, horizon_km),
             "datasets": [
                 {
                     "filename": row.filename,
@@ -126,6 +133,37 @@ def datasets():
                 for row in rows
             ]
         }
+
+
+@router.delete("/datasets/{filename}")
+def delete_dataset(filename: str):
+    """Remove one imported file and everything made from it. The source stays."""
+    if jobs.active_imports():
+        raise HTTPException(status_code=409, detail="Wait until the running import is finished.")
+    with SessionLocal() as session, session.begin():
+        row = session.execute(
+            select(Dataset).where(Dataset.filename == filename)
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Unknown dataset: {filename}")
+        kind, version = row.kind, row.version
+        if kind == "obstacles":
+            for model in (Building, Forest, Way, Water, Place):
+                session.execute(delete(model).where(model.source_file == filename))
+        session.delete(row)
+
+    # The name is one from the table, written by an import.
+    if kind == "elevation":
+        for name in (filename, f"{filename}.aux.xml"):
+            (PROCESSED_DIR / name).unlink(missing_ok=True)
+        shutil.rmtree(settings.TERRAIN_CACHE_DIR / version, ignore_errors=True)
+    try:
+        if not jobs.calculation_running():
+            prepared.remove_stale(engine, PROCESSED_DIR, settings.TERRAIN_CACHE_DIR)
+    except Exception:
+        log.warning("Could not remove prepared files", exc_info=True)
+    ingestion_tasks.queue_preparation()
+    return {"deleted": filename}
 
 
 @router.get("/status/{task_id}")

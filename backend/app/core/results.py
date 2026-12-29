@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -9,8 +10,17 @@ import time
 from pathlib import Path
 
 from app.core import settings
+from app.engine import ENGINE_VERSION
 
 log = logging.getLogger(__name__)
+
+
+def request_key(kind: str, params: dict, versions: list[str]) -> str:
+    """Equal for requests that must have equal results."""
+    content = json.dumps(
+        [kind, params, sorted(versions), ENGINE_VERSION], sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(content.encode()).hexdigest()
 
 
 def result_path(job_id: str) -> Path:

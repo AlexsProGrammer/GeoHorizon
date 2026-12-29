@@ -114,6 +114,7 @@ services:
       <<: *backend-env
       VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
       RESULT_MAX_AGE_DAYS: ${RESULT_MAX_AGE_DAYS:-7}
+      SKYLINE_CACHE_GB: ${SKYLINE_CACHE_GB:-5}
     command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2 -Q celery -n worker@%h
     mem_limit: ${WORKER_MEMORY_LIMIT:-8g}
     depends_on:

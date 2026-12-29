@@ -27,20 +27,35 @@ def result_path(job_id: str) -> Path:
     return settings.RESULTS_DIR / f"{job_id}.json"
 
 
-def write_result(job_id: str, result: dict) -> None:
+def layer_path(job_id: str, layer: str) -> Path:
+    return settings.RESULTS_DIR / f"{job_id}.{layer}.bin"
+
+
+def _write(path: Path, content: bytes) -> None:
     """Write under a temporary name, so a half-written file is never read."""
-    path = result_path(job_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
+    temporary = path.with_name(f"{path.name}.tmp")
     try:
-        temporary.write_text(json.dumps(result, separators=(",", ":")))
+        temporary.write_bytes(content)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
 
+def write_result(job_id: str, result: dict) -> None:
+    _write(result_path(job_id), json.dumps(result, separators=(",", ":")).encode())
+
+
+def write_layers(job_id: str, layers: dict) -> None:
+    """One file per array of an area result."""
+    for name, array in layers.items():
+        _write(layer_path(job_id, name), array.tobytes())
+
+
 def delete_result(job_id: str) -> None:
     result_path(job_id).unlink(missing_ok=True)
+    for path in settings.RESULTS_DIR.glob(f"{job_id}.*.bin"):
+        path.unlink(missing_ok=True)
 
 
 def delete_old_results() -> None:

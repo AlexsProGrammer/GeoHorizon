@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1, 0.7.0) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -11,7 +11,7 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 What still stands between you and useful answers:
 
 1. **The input data.** Forest heights are a guess until you import a surface model, and that guess decides much of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
-2. **Every change means a new calculation.** Turning the cone or changing the target altitude recalculates the whole skyline (H6, M1).
+2. **Every change still means a new request.** The skylines are stored, but the interface cannot turn the cone or change the target altitude by itself yet (H6).
 
 ### How to read this
 
@@ -26,8 +26,6 @@ What still stands between you and useful answers:
 | H1 | Obstacle heights are not yet checked against reality | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
 | H6 | Changing direction or target recalculates everything | Architecture |
-| M1 | Skylines are not cached | Speed |
-| M3 | Scores near the edge of the data are too low | Calculation |
 
 ---
 
@@ -56,43 +54,12 @@ This needs you, not a code change. The app now warns about both gaps in the data
 
 The slow part is finding the skyline. Direction, width and target altitude only decide how it is rated. Still, each change needs a new calculation.
 
-**Fix (you chose this):** always calculate the full 360° skyline and store it per position. Direction, width and target then become live filters in the browser.
+**Done in 0.7.0:** every area search calculates and stores the full 360° skyline per position. **Still open:** direction, width and target as live filters in the browser.
 
 - With one ray every 2°, a search needs 180 rays instead of 81 for a 40° view, so it takes about twice as long as today's 40° search. After that, every change is instant.
 - Two bytes per direction are enough for the angle: about 3.6 MB for 10,000 positions, sent as binary instead of JSON.
 - Views narrower than about 20° get few rays (5 for 10°). Calculate those more finely on request.
 - Check distance, observer height and tree height still need a new calculation.
-
----
-
-## Medium: speed and caching
-
-### M1. Skylines are not cached [Tested]
-
-Terrain and obstacles are now prepared at import, and an identical request returns its earlier result. A search that overlaps an earlier one still calculates every position again.
-
-**Fix:** store the skyline of each position (see H6).
-
-- The key must include the data versions, the engine version, tree, building and observer height and the check distance.
-- **Use a fixed grid.** Today the grid starts at the corner of each polygon ([area_search.py](backend/app/engine/area_search.py), `sample_grid_points`), so two overlapping searches never share a position. Align it to multiples of the grid step.
-
----
-
-## Medium: calculation and backend
-
-### M3. Scores near the edge of the data are too low [Tested]
-
-**Where:** [scoring.py:19-34](backend/app/engine/scoring.py#L19-L34)
-
-A blocked direction always counts, but an open one becomes "unknown" when the data ends within 10 km. Open directions therefore drop out of the score and blocked ones stay:
-
-| View | Score with full data | Score near the edge |
-|---|---|---|
-| 60% blocked, 40% open | 40% | **0%** |
-
-In a real 40° search, 50 of 1,390 positions had some unknown directions, and for 7 the score could be more than 10 points too low.
-
-**Fix:** return a range, for example "0–40% open", or show the position as grey when the unknown part could change its colour.
 
 ---
 
@@ -109,11 +76,9 @@ In a real 40° search, 50 of 1,390 positions had some unknown directions, and fo
 
 Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
-1. **Stored 360° skylines** (H6), the base for most interface plans.
-2. **Visible area in km²**, farthest visible point and visible share per direction. The engine already checks each stretch of ground in point mode, so only the summing up is missing.
-3. **Sun, moon and planet positions** for a date and place. These can be calculated offline.
-4. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
-5. **Light pollution layer** for stargazing (optional).
+1. **Sun, moon and planet positions** for a date and place. These can be calculated offline.
+2. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
+3. **Light pollution layer** for stargazing (optional).
 
 ---
 
@@ -122,12 +87,12 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 | Step | What | Issues |
 |---|---|---|
 | 2 | Import better data | H2 |
-| 4 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
+| 4 | Live direction and target from the stored skylines | H6 |
 | 5 | Import a surface model, then do the field check | H1 |
 | 6 | Rebuild the interface on top of this | uiUX.md |
 | 7 | The rest | low |
 
-Do steps 3 and 4 before the interface work: the heatmap and the live cone depend on them.
+Do step 4 before the other interface work: the heatmap and the live cone depend on it.
 
 ---
 

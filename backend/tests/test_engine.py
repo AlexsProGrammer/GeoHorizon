@@ -14,7 +14,7 @@ from shapely.geometry import Point, Polygon
 
 from app.core import settings
 from app.engine import area_search, terrain_model
-from app.engine.area_search import SearchCancelled, area_ray_step, score_points
+from app.engine.area_search import SearchCancelled, score_points, trace_skylines
 from app.engine.geo import OutsideDatasetError
 from app.engine.horizon import to_wgs84, view_azimuths
 from app.engine.sightlines import point_view, ring_rays
@@ -34,28 +34,27 @@ def grid_points(count: int) -> list[tuple]:
     return [(terrain.OBSERVER_X + e, terrain.OBSERVER_Y + n) for e, n in offsets]
 
 
-@pytest.mark.parametrize(
-    "fov, rays", [(5, 11), (90, 181), (91, 92), (180, 181), (181, 92), (360, 180)]
-)
-def test_a_position_never_needs_more_than_181_rays(fov, rays):
-    assert view_azimuths(270.0, fov, area_ray_step(fov)).size == rays
+def trace(model, points, **kwargs):
+    return trace_skylines(
+        model, points, horizon_m=1500.0, view_m=1000.0, observer_height=1.8, **kwargs
+    )
 
 
-@pytest.mark.parametrize("fov", [40.0, 360.0])
-def test_thread_count_and_block_size_do_not_change_the_result(fov):
-    params = {**PARAMS, "fov": fov}
+def test_thread_count_and_block_size_do_not_change_the_result():
     model = make_model(terrain.random_hills(seed=3))
     points = grid_points(400)
     progress = []
 
-    one = score_points(model, points, params, threads=1)
-    eight = score_points(
-        model, points, params, threads=8, on_progress=lambda *p: progress.append(p)
-    )
+    one = trace(model, points, threads=1)
+    eight = trace(model, points, threads=8, on_progress=lambda *p: progress.append(p))
 
-    assert one == eight
+    assert all(np.array_equal(one[name], eight[name]) for name in one)
     assert [done for done, _ in progress] == sorted(done for done, _ in progress)
     assert progress[-1] == (400, 400)
+    params = {**PARAMS, "fov": 360.0}
+    assert score_points(model, points, params, threads=1) == score_points(
+        model, points, params, threads=8
+    )
 
 
 def test_cancelling_stops_within_one_chunk(monkeypatch):
@@ -66,8 +65,8 @@ def test_cancelling_stops_within_one_chunk(monkeypatch):
     cancelled = []
 
     with pytest.raises(SearchCancelled):
-        score_points(
-            model, grid_points(1000), PARAMS, threads=1,
+        trace(
+            model, grid_points(1000), threads=1,
             on_progress=lambda *_: cancelled.append(True),
             is_cancelled=lambda: bool(cancelled),
         )

@@ -16,19 +16,23 @@ from shapely.ops import transform as shp_transform
 
 from app.core import jobs, settings
 from app.core.db import SessionLocal
-from app.core.results import delete_result, request_key, write_result
+from app.core.results import delete_result, request_key, write_layers, write_result
 from app.engine.access import filter_positions, load_access
 from app.engine.area_search import (
     SearchCancelled,
-    area_ray_step,
+    grid_frame,
+    rate_skylines,
     sample_grid_points,
     score_points,
+    trace_skylines,
 )
 from app.engine.ranking import best_spots
-from app.engine.horizon import view_azimuths
+from app.engine.horizon import to_wgs84, ground_height
 from app.engine.prepared import VEGETATION_UNKNOWN
 from app.engine.scoring import horizon_warnings
 from app.engine.sightlines import RAY_STEP_DEG, point_view
+from app.engine.skyline import DTYPES, LAYERS, RAYS
+from app.engine.skyline_cache import SkylineCache, cache_key
 from app.engine.terrain_model import TerrainModel, build_terrain_model
 from app.models.gis import data_versions
 from app.worker import celery_app
@@ -80,18 +84,62 @@ def _load_terrain(job_id: str, params: dict, area_4326) -> TerrainModel:
         )
 
 
-def _record_speed(positions: int, params: dict, seconds: float) -> None:
+def _record_speed(positions: int, seconds: float) -> None:
     """Remember the speed, for the expected time of the next search."""
-    rays = view_azimuths(params["azimuth"], params["fov"], area_ray_step(params["fov"])).size
     if positions and seconds > 0:
-        jobs.record_speed(positions * rays / seconds)
+        jobs.record_speed(positions * RAYS / seconds)
+
+
+def _data_versions() -> list[str]:
+    with SessionLocal() as session:
+        return data_versions(session)
+
+
+def _skylines(job_id: str, model: TerrainModel, points: list, params: dict,
+              versions: list[str]) -> tuple[dict, int]:
+    """``(layers, positions already known)``: from the cache, the rest traced."""
+    xy = np.asarray(points, dtype=float).reshape(-1, 2)
+    cache = SkylineCache(
+        settings.PROCESSED_DIR / "skylines", cache_key(params["dataset"], versions, params)
+    )
+    layers, found = cache.load(xy)
+    known, total = int(found.sum()), len(points)
+    jobs.note(job_id, positions=total, known_positions=known)
+    # Positions without elevation data are not traced and not stored.
+    missing = np.flatnonzero(~found & np.array(
+        [not np.isnan(ground_height(model.terrain, x, y)) for x, y in xy.tolist()], dtype=bool
+    ))
+    suffix = f", {known:,} of {total:,} already known" if known else ""
+
+    def progress(done: int, count: int) -> None:
+        jobs.update(job_id, 20 + 75 * done // count,
+                    f"Scoring positions ({done:,} of {count:,}{suffix})")
+
+    jobs.update(job_id, 20, f"Scoring positions (0 of {len(missing):,}{suffix})")
+    if not len(missing):
+        return layers, known
+    started = time.monotonic()
+    traced = trace_skylines(
+        model, xy[missing],
+        horizon_m=params["horizon_km"] * 1000.0,
+        view_m=params["radius_km"] * 1000.0,
+        observer_height=params["observer_height"],
+        threads=settings.VIEWSHED_THREADS,
+        on_progress=progress,
+        is_cancelled=lambda: jobs.is_cancelled(job_id),
+    )
+    _record_speed(len(missing), time.monotonic() - started)
+    for name, layer in traced.items():
+        layers[name][missing] = layer
+    # Not if the data changed while this was calculated.
+    if _data_versions() == versions:
+        cache.store(xy[missing], traced)
+    return layers, known
 
 
 def _refine(job_id: str, model: TerrainModel, points: list, params: dict,
             features: list[dict], listed: list[int]) -> None:
-    """Calculate the listed spots of a wide view again with the fine ray step."""
-    if area_ray_step(params["fov"]) <= RAY_STEP_DEG:
-        return
+    """Calculate the listed spots again with the fine ray step."""
     fine = score_points(
         model, [points[i] for i in listed], params,
         threads=settings.VIEWSHED_THREADS,
@@ -127,11 +175,38 @@ def _certainty(job_id: str, model: TerrainModel, points: list, params: dict,
             features[index]["properties"]["score_range"] = [min(known), max(known)]
 
 
+def _grid(model: TerrainModel, area, step: float) -> dict:
+    """The frame of the grid, to draw the result as an image."""
+    west, south, columns, rows = grid_frame(area, step)
+    corners = []
+    if columns and rows:
+        # The outer edges: half a step beyond the first and last points.
+        left, right = (west - 0.5) * step, (west + columns - 0.5) * step
+        bottom, top = (south - 0.5) * step, (south + rows - 0.5) * step
+        lng, lat = to_wgs84(
+            model.crs, np.array([left, right, right, left]), np.array([top, top, bottom, bottom])
+        )
+        corners = [[round(float(a), 7), round(float(b), 7)] for a, b in zip(lng, lat)]
+    return {"step_m": step, "cols": columns, "rows": rows, "corners": corners}
+
+
+def _add_cells(features: list[dict], points: list, area, step: float) -> None:
+    """``cell`` = row * columns + column of the grid, with row 0 in the north."""
+    west, south, columns, rows = grid_frame(area, step)
+    for feature, (x, y) in zip(features, points):
+        row = south + rows - 1 - round(y / step)
+        feature["properties"]["cell"] = row * columns + round(x / step) - west
+
+
 def _area_search(job_id: str, params: dict) -> dict:
     area = shape(params["search_area"])
+    # Before loading: an import meanwhile must not be stored under the new versions.
+    versions = _data_versions()
     model = _load_terrain(job_id, params, area)
     to_dem = Transformer.from_crs("EPSG:4326", model.crs, always_xy=True)
-    grid = sample_grid_points(shp_transform(to_dem.transform, area), params["grid_step_m"])
+    projected = shp_transform(to_dem.transform, area)
+    step = params["grid_step_m"]
+    grid = sample_grid_points(projected, step)
     _check_cancelled(job_id)
     jobs.update(job_id, 15, "Loading paths and water")
     with SessionLocal() as session:
@@ -143,18 +218,11 @@ def _area_search(job_id: str, params: dict) -> dict:
         max_path_distance_m=params["max_path_distance_m"],
     )
 
-    def progress(done: int, total: int) -> None:
-        jobs.update(job_id, 20 + 75 * done // total, f"Scoring positions ({done:,} of {total:,})")
-
-    jobs.update(job_id, 20, f"Scoring positions (0 of {len(points):,})")
-    started = time.monotonic()
-    features = score_points(
-        model, points, params,
-        threads=settings.VIEWSHED_THREADS,
-        on_progress=progress,
-        is_cancelled=lambda: jobs.is_cancelled(job_id),
-    )
-    _record_speed(len(points), params, time.monotonic() - started)
+    layers, known = _skylines(job_id, model, points, params, versions)
+    _check_cancelled(job_id)
+    jobs.update(job_id, 95, "Rating positions")
+    features = rate_skylines(model, points, layers, params)
+    _add_cells(features, points, projected, step)
 
     for feature, distance in zip(features, path_distance.tolist()):
         # NaN: no way within the search distance, or none imported.
@@ -165,13 +233,17 @@ def _area_search(job_id: str, params: dict) -> dict:
     if checked:
         warnings += horizon_warnings(min(checked), params["horizon_km"])
     # Indices into ``features``, for the two goals of the app.
-    best = best_spots(features, points, params["grid_step_m"])
-    best_view = best_spots(features, points, params["grid_step_m"], by="view_distance_km")
+    best = best_spots(features, points, step)
+    best_view = best_spots(features, points, step, by="view_distance_km")
     listed = sorted(set(best) | set(best_view))
+    _check_cancelled(job_id)
+    jobs.update(job_id, 96, "Refining the best spots")
     _refine(job_id, model, points, params, features, listed)
     jobs.update(job_id, 96, "Checking the tree heights")
     _certainty(job_id, model, points, params, features, listed)
     jobs.update(job_id, 97, "Saving the result")
+    # Before the result file, so that a finished job is always complete.
+    write_layers(job_id, {name: layers[name].astype(DTYPES[name]) for name in DTYPES})
     return {
         "type": "FeatureCollection",
         "features": features,
@@ -179,6 +251,9 @@ def _area_search(job_id: str, params: dict) -> dict:
         "best_view": best_view,
         "meta": {
             "settings": params, "count": len(features), "skipped": skipped, "warnings": warnings,
+            "grid": _grid(model, projected, step),
+            "layers": {"rays": RAYS, "types": LAYERS},
+            "known_positions": known,
         },
     }
 

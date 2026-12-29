@@ -20,6 +20,9 @@ MAX_POLYGON_VERTICES = 500
 MAX_DOTS = 50_000  # map dots of a point view; 3.5 million are 531 MB of JSON
 VIEWSHED_THREADS = int(os.getenv("VIEWSHED_THREADS", "4"))
 
+# Skylines kept for later searches; the longest unused are deleted first.
+SKYLINE_CACHE_GB = float(os.getenv("SKYLINE_CACHE_GB", "5"))
+
 JOB_TTL_S = 24 * 3600
 JOB_STALE_S = 60.0  # a running job without an update for this long is dead
 JOB_HEARTBEAT_S = 5.0

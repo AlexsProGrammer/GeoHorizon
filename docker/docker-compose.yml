@@ -76,6 +76,7 @@ services:
       VIEWSHED_THREADS: ${VIEWSHED_THREADS:-4}
       MAX_AREA_POINTS: ${MAX_AREA_POINTS:-50000}
       RESULT_MAX_AGE_DAYS: ${RESULT_MAX_AGE_DAYS:-7}
+      SKYLINE_CACHE_GB: ${SKYLINE_CACHE_GB:-5}
     networks:
       - horizon-net
     depends_on:

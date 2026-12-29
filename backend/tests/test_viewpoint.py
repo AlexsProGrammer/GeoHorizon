@@ -30,7 +30,7 @@ def _features(*values) -> list[dict]:
     """``(score, mean horizon)`` per position."""
     return [
         {"properties": {
-            "score": score, "mean_horizon_deg": horizon, "ground_m": 1.0,
+            "score": score, "score_min": score, "mean_horizon_deg": horizon, "ground_m": 1.0,
             "view_distance_km": float(i),
         }}
         for i, (score, horizon) in enumerate(values)

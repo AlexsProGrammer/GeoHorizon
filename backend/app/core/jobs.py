@@ -84,6 +84,11 @@ def update(job_id: str, progress: int, step: str) -> bool:
     return _change(job_id, {"state": JobState.RUNNING, "progress": progress, "step": step})
 
 
+def note(job_id: str, **values) -> bool:
+    """Add values to the record of a running job."""
+    return _change(job_id, values, only_state=JobState.RUNNING)
+
+
 def touch(job_id: str) -> bool:
     """Show that a running job is still alive."""
     return _change(job_id, {}, only_state=JobState.RUNNING)

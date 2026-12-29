@@ -9,11 +9,11 @@ const UNDO_MS = 10_000
 
 /** Always visible: what a calculation costs, and the button that starts it. */
 export default function CalculateBar() {
-  const { searchMode, searchPolygon, gridStepM, points, limits, fov, undo } = useMapStore(
+  const { searchMode, searchPolygon, gridStepM, points, limits, undo } = useMapStore(
     useShallow((s) => ({
       searchMode: s.searchMode, searchPolygon: s.searchPolygon, gridStepM: s.gridStepM,
       points: s.estimatedPointCount, limits: s.limits,
-      fov: s.panoramicMode ? 360 : s.fov, undo: s.undo,
+      undo: s.undo,
     })),
   )
   const ready = useMapStore(canCalculate)
@@ -30,7 +30,7 @@ export default function CalculateBar() {
 
   const area = searchMode === 'area'
   const limitError = area ? areaLimitError(searchPolygon, gridStepM, limits) : null
-  const expected = limitError ? null : expectedSeconds(points, fov, limits.rays_per_s)
+  const expected = limitError ? null : expectedSeconds(points, limits.rays_per_s)
   const hint = area
     ? searchPolygon
       ? `≈ ${points.toLocaleString()} positions${

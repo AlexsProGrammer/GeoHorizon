@@ -21,9 +21,10 @@ from sqlalchemy import select, text
 from app.api.schemas import AreaSearchRequest, PointRequest
 from app.core import jobs, settings
 from app.core.db import SessionLocal
-from app.core.results import delete_result, request_key, result_path
+from app.core.results import delete_result, layer_path, request_key, result_path
 from app.engine.coverage import coverage_warnings
 from app.engine.geo import resolve_crs
+from app.engine.skyline import LAYERS
 from app.engine.terrain_tiles import render_terrain_tile
 from app.models.gis import Dataset, data_versions
 from app.worker import celery_app
@@ -141,17 +142,34 @@ def status(task_id: UUID):
     return _job(task_id)
 
 
-@router.get("/result/{task_id}")
-def result(task_id: UUID):
+def _finished_job(task_id: UUID) -> dict:
+    """The job of a result that can be downloaded."""
     job = _job(task_id)
     if job["state"] in (jobs.JobState.FAILURE, jobs.JobState.CANCELLED):
         raise HTTPException(status_code=410, detail=job["error"] or "The calculation was cancelled.")
     if job["state"] != jobs.JobState.SUCCESS:
         raise HTTPException(status_code=409, detail="The calculation has not finished yet.")
-    path = result_path(job["id"])
+    return job
+
+
+def _result_file(path, media_type: str) -> FileResponse:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="The result was deleted.")
-    return FileResponse(path, media_type="application/json")
+    return FileResponse(path, media_type=media_type)
+
+
+@router.get("/result/{task_id}")
+def result(task_id: UUID):
+    return _result_file(result_path(_finished_job(task_id)["id"]), "application/json")
+
+
+@router.get("/result/{task_id}/layers/{layer}")
+def result_layer(task_id: UUID, layer: str):
+    """One array of an area result, as named in ``meta.layers``."""
+    if layer not in LAYERS:
+        raise HTTPException(status_code=404, detail="No such layer")
+    job = _finished_job(task_id)
+    return _result_file(layer_path(job["id"], layer), "application/octet-stream")
 
 
 @router.post("/cancel/{task_id}")

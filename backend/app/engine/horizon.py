@@ -44,24 +44,28 @@ def _surface(near, n_x0, n_y0, n_px, far, f_x0, f_y0, f_px, x, y):
 @njit(nogil=True, cache=True)
 def trace_horizon(near, n_x0, n_y0, n_px, far, f_x0, f_y0, f_px,
                   x, y, eye, grid_az_rad, max_m, view_m,
-                  out_angle, out_blocker, out_checked, out_view):
+                  out_angle, out_blocker, out_checked, out_view, out_visible):
+    """``out_visible``: ground visible within ``view_m``, in m² per radian of ray width."""
     for i in range(grid_az_rad.size):
         s = math.sin(grid_az_rad[i]); c = math.cos(grid_az_rad[i])
-        best = -1e18; blocker = 0.0; checked = 0.0; view = 0.0
+        best = -1e18; blocker = 0.0; checked = 0.0; view = 0.0; visible = 0.0
         d = n_px
         while d <= max_m:
             z = _surface(near, n_x0, n_y0, n_px, far, f_x0, f_y0, f_px, x + s * d, y + c * d)
             if math.isnan(z):
                 break
             slope = (z - d * d / EFFECTIVE_DIAMETER_M - eye) / d
+            step = n_px if d < 2000.0 else max(n_px, d / 400.0)
             if slope >= best:
                 best = slope; blocker = d
                 if d <= view_m:
                     view = d
+                    visible += d * step
             checked = d
-            d += n_px if d < 2000.0 else max(n_px, d / 400.0)
+            d += step
         out_angle[i] = math.degrees(math.atan(best)) if checked > 0.0 else np.nan
         out_blocker[i] = blocker; out_checked[i] = checked; out_view[i] = view
+        out_visible[i] = visible
 
 
 @njit(nogil=True, cache=True)
@@ -98,6 +102,7 @@ class HorizonResult:
     blocker_m: np.ndarray
     checked_m: np.ndarray
     view_m: np.ndarray  # farthest visible ground within the view range
+    visible_m: np.ndarray  # visible ground within the view range, m² per radian
 
 
 def view_azimuths(azimuth: float, fov: float, step: float = 0.5) -> np.ndarray:
@@ -160,13 +165,13 @@ def trace_into(model: TerrainModel, x: float, y: float, eye: float, grid_az_rad:
                horizon_m: float, view_m: float, out: HorizonResult) -> None:
     """``trace_horizon`` into preallocated arrays, without any coordinate conversion."""
     trace_horizon(*_grid_args(model, model.surface), x, y, eye, grid_az_rad, horizon_m, view_m,
-                  out.angle_deg, out.blocker_m, out.checked_m, out.view_m)
+                  out.angle_deg, out.blocker_m, out.checked_m, out.view_m, out.visible_m)
     # The step grows with distance, so a complete ray ends short of the horizon.
     out.checked_m[out.checked_m >= _last_sample(model.surface.cell, horizon_m)] = horizon_m
 
 
 def empty_result(rays: int) -> HorizonResult:
-    return HorizonResult(*(np.empty(rays) for _ in range(4)))
+    return HorizonResult(*(np.empty(rays) for _ in range(5)))
 
 
 def _observer(model: TerrainModel, x: float, y: float, observer_height: float) -> float:
@@ -209,6 +214,6 @@ def warm_up() -> None:
     az = np.zeros(1)
     out = empty_result(1)
     trace_horizon(*grid, *grid, 4.0, 4.0, 1.0, az, 2.0, 2.0,
-                  out.angle_deg, out.blocker_m, out.checked_m, out.view_m)
+                  out.angle_deg, out.blocker_m, out.checked_m, out.view_m, out.visible_m)
     trace_profile(*grid, *grid, 4.0, 4.0, 1.0, az, 2.0, 1.0, GRAZING_MARGIN_M,
                   np.empty((1, 2), dtype=np.uint8))

@@ -19,7 +19,8 @@ def best_spots(features: list[dict], xy: list[tuple], grid_step_m: float,
     """Indices of the best ``features``, best first.
 
     ``by`` is ``score`` or ``view_distance_km``; higher is better, then a lower
-    mean horizon, then the order of the grid. ``xy`` holds the positions of the
+    mean horizon, then the order of the grid. By ``score``, positions without
+    one are left out and the others are ranked by ``score_min``. ``xy`` holds the positions of the
     features in metres.
     """
     def usable(properties: dict) -> bool:
@@ -29,7 +30,8 @@ def best_spots(features: list[dict], xy: list[tuple], grid_step_m: float,
     def rank(index: int) -> tuple:
         properties = features[index]["properties"]
         horizon = properties["mean_horizon_deg"]
-        return -properties[by], math.inf if horizon is None else horizon, index
+        value = properties["score_min" if by == "score" else by]
+        return -value, math.inf if horizon is None else horizon, index
 
     candidates = sorted(
         (i for i, f in enumerate(features) if usable(f["properties"])), key=rank

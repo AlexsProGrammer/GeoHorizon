@@ -86,22 +86,17 @@ export function areaLimitError(
   return null
 }
 
-/** Rays per position of an area search; the same steps as on the server. */
-export function areaRays(fov: number): number {
-  if (fov >= 360) return 180
-  const step = fov <= 90 ? 0.5 : fov <= 180 ? 1 : 2
-  return Math.ceil(fov / step) + 1 // both edges
-}
+/** Rays per position of an area search: always the full circle, as on the server. */
+const AREA_RAYS = 180
 
 const LOADING_S = 5
 
 /** For an area search; ``null`` until the server has measured its speed. */
 export function expectedSeconds(
   positions: number,
-  fov: number,
   raysPerS: number | null | undefined,
 ): number | null {
-  return raysPerS ? (positions * areaRays(fov)) / raysPerS + LOADING_S : null
+  return raysPerS ? (positions * AREA_RAYS) / raysPerS + LOADING_S : null
 }
 
 export function formatDuration(seconds: number): string {

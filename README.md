@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.6.1 · [Changelog](./CHANGELOG.md)
+Version 0.7.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -52,8 +52,9 @@ Each direction gets one status. The first rule that applies wins:
 3. **Tight:** open by less than 0.5°.
 4. **Open:** everything else.
 
-**Score** = (open + tight) / (open + tight + blocked). If more than half of the directions are
-unknown, there is no score.
+**Score** = (open + tight) / (open + tight + blocked). Unknown directions could be either, so the
+app also works out the lowest and highest possible share (all unknown ones blocked, or all open).
+If these two have different colours, there is no score.
 
 | Colour | Score |
 |---|---|
@@ -373,12 +374,31 @@ and no data was imported or deleted since, the `task_id` of that finished job is
 A queued job also has `worker_available`; it is `false` when no worker is running to start it.
 
 A point result has the type `PointView` (summary, horizon per azimuth, map dots). An area result is
-a GeoJSON `FeatureCollection` of scored positions; `best` and `best_view` hold the indices of up to
+a GeoJSON `FeatureCollection` of scored positions (with `score_min`, `score_max`, `visible_km2` and
+their grid `cell`; `meta.grid` describes the grid, which is fixed to multiples of the grid step); `best` and `best_view` hold the indices of up to
 10 positions with the most open sky and the farthest view, at least `max(3 × grid step, 200 m)`
 apart, and `meta.skipped` counts the positions left out per reason. A point result gives the dot
 spacing used in `meta.display_spacing_m`. Listed spots of an area also have `score_range`, the
 lowest and highest score with trees of unknown height 5 m lower and higher. Results are kept in
 `data/results/` for 7 days.
+
+An area search always stores the full 360° skyline of every position, one ray every 2°. Direction,
+width and target altitude only decide how it is rated; the listed best spots are calculated again
+every 0.5°. `GET /viewshed/result/{task_id}/layers/{layer}` returns one array of
+positions × 180 little-endian values, in the order of `features`; ray `k` points to true azimuth
+`2k`°. It answers 404 for unknown layers and otherwise like the result.
+
+| Layer | Type | Meaning |
+|---|---|---|
+| `angle` | int16 | Horizon angle in 0.01°. Data ends too early: value + 20000. No data: −32768 |
+| `blocker` | uint16 | Distance to the highest point, in 10 m |
+| `kind` | uint8 | 0 nothing, 1 terrain, 2 vegetation, 3 building |
+| `checked` | uint16 | Checked distance, in 10 m |
+| `farthest` | uint16 | Farthest visible ground within the landscape radius, in 10 m |
+| `visible` | uint16 | Visible ground in this 2° sector, in 0.001 km² |
+
+Skylines are also kept in `data/processed/skylines/`, so a later search only calculates new
+positions. A new import, another height, check distance or landscape radius starts afresh.
 
 ### Map data
 
@@ -402,6 +422,7 @@ Set in `.env` (see `.env.example`). Recreate the containers (`up -d`) after a ch
 | `VIEWSHED_THREADS` | Threads per calculation (default 4) |
 | `MAX_AREA_POINTS` | Largest number of positions in an area search (default 50,000) |
 | `RESULT_MAX_AGE_DAYS` | Age after which result files are deleted (default 7) |
+| `SKYLINE_CACHE_GB` | Disk space for stored skylines; the longest unused are deleted first (default 5) |
 | `FRONTEND_PORT` | Production: published port (default 3002) |
 | `APP_UID`, `APP_GID` | Production: user that owns `data/` (default 1000) |
 | `WORKER_MEMORY_LIMIT` | Production: memory limit of the calculation worker (default 8g) |

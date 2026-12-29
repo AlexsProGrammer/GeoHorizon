@@ -148,7 +148,7 @@ def test_an_exception_fails_the_job(data, monkeypatch, error, message):
     def broken(*_args, **_kwargs):
         raise error
 
-    monkeypatch.setattr(viewshed_tasks, "score_points", broken)
+    monkeypatch.setattr(viewshed_tasks, "trace_skylines", broken)
     job_id = jobs.create("area")
 
     viewshed_tasks.run_area_search(job_id, viewshed.AreaSearchRequest(**AREA).model_dump())
@@ -350,7 +350,7 @@ def test_websocket_forwards_updates_and_releases_redis_on_disconnect(client):
 
 
 @pytest.mark.parametrize("fov", [40, 360])
-def test_the_best_spots_of_a_wide_view_are_calculated_again_finely(data, monkeypatch, fov):
+def test_the_best_spots_are_calculated_again_finely(data, monkeypatch, fov):
     east, north = np.meshgrid(np.arange(1200), np.arange(1200))
     hills = 100.0 + 25.0 * np.sin(east / 17.0) * np.cos(north / 23.0)
     _write(settings.PROCESSED_DIR / "near.tif", hills, 10.0, X - 6000, Y + 6000)
@@ -370,15 +370,12 @@ def test_the_best_spots_of_a_wide_view_are_calculated_again_finely(data, monkeyp
 
     result = json.loads(results.result_path(job_id).read_text())
     listed = sorted(set(result["best"]) | set(result["best_view"]))
-    if fov <= 90:
-        assert len(calls) == 1
-        return
-    _, (step, fine, fine_features) = calls
+    ((step, fine, fine_features),) = calls
     assert step == 0.5 and len(fine) == len(listed)
     for index, properties, feature in zip(listed, fine, fine_features):
         kept = result["features"][index]
         assert kept["geometry"] == feature["geometry"]
-        added = {"path_distance_m", "score_range"}
+        added = {"path_distance_m", "score_range", "cell"}
         assert {k: v for k, v in kept["properties"].items() if k not in added} == properties
         assert "path_distance_m" in kept["properties"]
 

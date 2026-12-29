@@ -43,12 +43,14 @@ def _compile_kernels(**_):
 
 
 def clean_up() -> None:
-    """Delete old result files and terrain tiles."""
+    """Delete old result files, terrain tiles and skylines."""
     from app.core.results import delete_old_results
+    from app.engine.skyline_cache import prune
     from app.engine.terrain_tiles import prune_cache
 
     delete_old_results()
     prune_cache(settings.TERRAIN_CACHE_DIR)
+    prune(settings.PROCESSED_DIR / "skylines", settings.SKYLINE_CACHE_GB * 1e9)
 
 
 def _remove_stale_files() -> None:

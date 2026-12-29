@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.0] - Unreleased
+Stored 360° skylines (audit 2 plan 06).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. The imported data is
+  prepared again in the background.
+- Old links still work, but their results are calculated again. Scores can differ slightly: the
+  grid has moved, rays are 2° apart, and positions with much unknown data are rated differently.
+
+### Added
+- An area search stores the full 360° skyline of every position. A search that overlaps an earlier
+  one, or has another direction, width, target altitude or grid step, only calculates new positions.
+  The progress text says how many are already known.
+- Stored skylines take up to 5 GB in `data/processed/skylines/` (`SKYLINE_CACHE_GB`).
+- API: `GET /viewshed/result/{id}/layers/{layer}`, the properties `cell`, `score_min`, `score_max`
+  and `visible_km2`, and `meta.grid`, `meta.layers` and `meta.known_positions`.
+
+### Changed
+- The grid of an area search is fixed to multiples of the distance between positions, instead of
+  starting at the corner of the drawn area.
+- Area searches use one ray every 2°; the listed best spots are still calculated every 0.5°. A
+  narrow view takes about twice as long as before the first time.
+- Best spots are ranked by the score with all unknown directions counted as blocked.
+
+### Fixed
+- Scores near the edge of the elevation data were too low. A position is now grey when the unknown
+  directions could change its colour.
+
 ## [0.6.1] - Unreleased
 Obstacle heights and certainty (audit 2 plan 05).
 

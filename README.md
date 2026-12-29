@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.9.0 · [Changelog](./CHANGELOG.md)
+Version 0.10.0 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -20,8 +20,13 @@ services and has no telemetry.
   Then turn the view, change its width or the free height, and the map and the list follow at once,
   without calculating. Click any position to see why it is good or bad, find its widest open
   direction and check it. Drag the corners to change the area.
-- Set direction, width of view (up to 360°) and the height that must be free above the horizon, or
-  use a preset. Check distance, tree heights and more are under “Advanced”.
+- Set direction, width of view (up to 360°) and the height that must be free above the horizon.
+  Check distance, tree heights and more are under “Advanced”.
+- **Sun, moon and planets:** pick sunset, sunrise, moonrise, moonset or a planet and a date, and the
+  view turns there. For one place the chart shows the path and the minute it disappears behind your
+  real skyline, and for the sun in which months that skyline leaves it free. “Stars” rates the whole
+  sky above 10°.
+- Dark mode, and a red mode that keeps your eyes adapted to the dark.
 - Find your way with town, road and peak names, hill shading and a scale bar. Search for a place or
   peak by name, or enter coordinates or a map link.
 - Delete imported data again, and see where forest data or far terrain is missing.
@@ -73,6 +78,10 @@ If these two have different colours, there is no score.
 - A surface model shows the day of its flight. Power lines, cranes and bridges appear in it as solid
   walls, water can be noisy, and on steep slopes it can add a metre or two that is not there.
 - No seasons: a bare winter forest blocks like a summer one.
+- Rise and set times are calculated offline, in the time zone of your browser. The moment behind the
+  skyline is only as good as the heights of that skyline.
+- “Free above” goes up to 45°, so a planet higher than that is rated at 45°.
+- In red mode, the date and list pop-ups of the browser itself are dark, but not red.
 - Weather, haze and clouds are not considered.
 - Accuracy depends on the elevation data.
 - Buildings and vegetation more than 15 km away are ignored; only the terrain counts there.

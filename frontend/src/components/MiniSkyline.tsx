@@ -24,7 +24,7 @@ export default function MiniSkyline({ angle, position, view }: {
       {raw.map((value, ray) => (
         <g key={ray}>
           {marked.has(ray) && view.fov < 360 && (
-            <rect x={ray * STEP_DEG} y={0} width={STEP_DEG + 0.3} height={HEIGHT} fill="#dbeafe" />
+            <rect x={ray * STEP_DEG} y={0} width={STEP_DEG + 0.3} height={HEIGHT} fill="#1e78ff" opacity="0.18" />
           )}
           {!Number.isNaN(degrees[ray]) && (
             <rect x={ray * STEP_DEG} y={y(degrees[ray])} width={STEP_DEG + 0.3}
@@ -32,10 +32,10 @@ export default function MiniSkyline({ angle, position, view }: {
           )}
         </g>
       ))}
-      <line x1={0} x2={360} y1={y(view.target)} y2={y(view.target)} stroke="#1d4ed8"
+      <line x1={0} x2={360} y1={y(view.target)} y2={y(view.target)} stroke="var(--color-blue-700, #1d4ed8)"
         strokeDasharray="6 3" />
       {NAMES.map((name, i) => (
-        <text key={name} x={i * 90} y={HEIGHT + 10} fontSize="9" fill="#52525b"
+        <text key={name} x={i * 90} y={HEIGHT + 10} fontSize="9" fill="var(--color-zinc-600, #52525b)"
           textAnchor={i ? 'middle' : 'start'}>
           {name}
         </text>

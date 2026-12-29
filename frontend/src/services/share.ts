@@ -1,5 +1,6 @@
 /** Settings and position in a link, and favourites in the browser. */
 
+import { PLANETS, SKY_GOAL_KINDS, type Planet, type SkyGoal } from './aim'
 import type { Goal } from './quality'
 import type { Settings } from './request'
 
@@ -30,6 +31,11 @@ export interface SharedView extends Settings {
   dataset: string | null
   observer: [number, number] | null // lng, lat
   vertices: [number, number][] | null // corners of the search area
+  skyGoal: SkyGoal | null
+  skyBody: Planet // of the planet goal
+  skyDate: string // 'YYYY-MM-DD'
+  skyTime: string // 'HH:MM', of the planet goal
+  skyTurned: boolean // the direction was changed by hand
 }
 
 const MAX_VERTICES = 500
@@ -52,6 +58,15 @@ export function encodeView(view: SharedView): string {
   params.set('sb', view.skipBuildingsWater ? '1' : '0')
   params.set('sf', view.skipDenseForest ? '1' : '0')
   if (view.maxPathDistanceM !== null) params.set('mp', String(view.maxPathDistanceM))
+  if (view.skyGoal) {
+    params.set('sky', view.skyGoal)
+    params.set('date', view.skyDate)
+    if (view.skyGoal === 'planet') {
+      params.set('body', view.skyBody)
+      params.set('time', view.skyTime)
+    }
+    if (view.skyTurned) params.set('turned', '1')
+  }
   if (view.searchMode === 'point' && view.observer) params.set('p', position(view.observer))
   if (view.searchMode === 'area' && view.vertices) {
     params.set('a', view.vertices.map(position).join(';'))
@@ -81,6 +96,14 @@ export function decodeView(hash: string): Partial<SharedView> | null {
   view.maxPathDistanceM = path > 0 && path <= 1000 ? path : null
   view.goal = params.get('goal') === 'far' ? 'far' : 'sky'
   view.dataset = params.get('d') ?? undefined
+  // Always set, so that an opened link without a goal keeps its own direction.
+  view.skyGoal = SKY_GOAL_KINDS.find((goal) => goal === params.get('sky')) ?? null
+  view.skyTurned = view.skyGoal !== null && params.get('turned') === '1'
+  view.skyBody = PLANETS.find((body) => body === params.get('body'))
+  const date = params.get('date') ?? ''
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date)) view.skyDate = date
+  const time = params.get('time') ?? ''
+  if (/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) view.skyTime = time
   view.observer = parsePosition(params.get('p') ?? '') ?? undefined
   const corners = (params.get('a') ?? '').split(';').slice(0, MAX_VERTICES).map(parsePosition)
   if (corners.length >= 3 && corners.every((c) => c !== null)) {

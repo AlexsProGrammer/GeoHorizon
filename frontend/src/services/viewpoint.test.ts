@@ -6,7 +6,7 @@ import type { AreaResult, HorizonEntry, ViewSummary } from './api'
 import { chartModel, describeHorizon, gripAt, turnedTo, widthTo, windowParts } from './chart'
 import { areaSpots, toGeoJson, toGpx } from './export'
 import { distanceM } from './geometry'
-import { PRESETS } from './presets'
+import { SKY_GOALS } from './presets'
 import { areaFilter, goalCategory, SCORE_CATEGORY, type QualityVisibility } from './quality'
 import { addFavourite, decodeView, encodeView, loadFavourites, type SharedView } from './share'
 import { goalScore, rankSpots, reachesGreen } from './spots'
@@ -119,7 +119,7 @@ describe('goal', () => {
   })
 
   it('offers presets that keep the direction of view', () => {
-    for (const preset of PRESETS) expect(preset.settings).not.toHaveProperty('azimuth')
+    for (const preset of SKY_GOALS) expect(preset.settings).not.toHaveProperty('azimuth')
   })
 })
 
@@ -210,11 +210,13 @@ const view: SharedView = {
   azimuth: 0, fov: 40, panoramicMode: false, targetAltitudeDeg: 0.5, horizonKm: 100,
   radiusKm: 10, observerHeight: 1.8, treeHeight: 0, buildingHeight: 15,
   gridStepM: 50, skipBuildingsWater: false, skipDenseForest: true, maxPathDistanceM: 100,
+  skyGoal: null, skyBody: 'Jupiter', skyDate: '2026-12-29', skyTime: '22:00', skyTurned: false,
 }
 
 describe('links and favourites', () => {
   it('restores a shared view', () => {
-    const { observer: _, ...expected } = view
+    // Without a goal its body, date and time are not in the link.
+    const { observer: _, skyBody: _b, skyDate: _d, skyTime: _t, ...expected } = view
     expect(decodeView(`#${encodeView(view)}`)).toEqual(expected)
   })
 

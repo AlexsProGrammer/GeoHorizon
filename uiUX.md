@@ -6,7 +6,8 @@ Done since then (0.5.0) and removed: the layout with a fixed Calculate button, p
 zoom buttons, hill shading, coordinate search, the phone panel and the message changes, and in 0.6.0
 the search for place names, and in 0.8.0
 the heatmap, the live filters for areas, the position card and editing the area, and in 0.9.0 the
-live view, the answer and the skyline chart of “One place”. The remaining numbers are unchanged.
+live view, the answer and the skyline chart of “One place”, and in 0.10.0 the goals for sun, moon,
+planets and stars, and night mode. The remaining numbers are unchanged.
 
 ## Your decisions
 
@@ -21,30 +22,12 @@ live view, the answer and the skyline chart of “One place”. The remaining nu
 
 | # | Change | Priority | Needs |
 |---|---|---|---|
-| 7 | Goals set the direction: sun, moon, planets | High | Sun and moon positions |
 | 9 | "My location" | Medium | HTTPS |
-| 13 | Red night mode | Medium | – |
 | 14 | Compare spots | Low | 3 |
 
 ---
 
 ## 5. Goals that do the work
-
-**Today:** the "Sunset / sunrise" button sets width and altitude, but not the direction. You have to know where the sun sets.
-
-### Sun and moon
-
-- Choose sunset, sunrise, moonrise or moonset and a date. The app sets the direction for that place.
-- Draw the path of the sun or moon into the skyline chart, with times.
-- Show the real moment: "The sun disappears behind the forest at 20:41, 12 minutes before the official sunset."
-- Show the direction for the longest and shortest day, to judge a place for the whole year.
-
-### Stars and planets
-
-- Choose a planet and time to set direction and altitude.
-- "Stars" rates the whole circle above 10°, and shows which directions are free.
-- **Night mode:** dark map and red interface, to keep your eyes adapted to the dark.
-- Optional later: light pollution.
 
 ### Far view
 
@@ -75,8 +58,9 @@ live view, the answer and the skyline chart of “One place”. The remaining nu
 
 ## Suggested order
 
-1. **Goals:** sun and moon, planets, night mode (7, 13).
-2. **Later:** comparing spots (14), peaks and the reverse search.
+1. **Later:** comparing spots (14), peaks and the reverse search.
+
+Optional later: light pollution.
 
 ## Open questions
 

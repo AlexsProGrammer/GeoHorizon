@@ -7,7 +7,10 @@ import type { View } from './skyline'
 
 const cell = (text: string) => text.replace(/\|/g, '\\|')
 
-export function fieldCheckRow(result: PointView, view: View, goal: Goal): string {
+export function fieldCheckRow(
+  result: PointView, view: View, goal: Goal,
+  moment?: string, // when the sun or moon crosses the skyline, to compare on site
+): string {
   const { observer, meta } = result
   const summary = pointSummary(result, view)
   const [lng, lat] = observer
@@ -18,6 +21,7 @@ export function fieldCheckRow(result: PointView, view: View, goal: Goal): string
   const answer = [
     `${score}${horizon}, checked ${summary.checked_km} km, view distance ${summary.view_distance_km} km.`,
     answerText(answerOf(result, view, goal)),
+    ...(moment ? [moment] : []),
     `Target ${view.target}°, check ${s.horizon_km} km, observer ${s.observer_height} m, ` +
       `trees ${s.tree_height} m, buildings ${s.building_height} m, ${s.dataset}.`,
     ...meta.warnings.map((w) => w.message),

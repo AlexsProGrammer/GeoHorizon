@@ -152,6 +152,15 @@ export function addOverlays(map: maplibregl.Map) {
       'circle-stroke-color': '#18181b', 'circle-stroke-width': 3,
     },
   }, below)
+  map.addSource('gh-sky', { type: 'geojson', data: EMPTY })
+  map.addLayer({
+    id: 'gh-sky-year', type: 'line', source: 'gh-sky', filter: ['==', ['get', 'year'], true],
+    paint: { 'line-color': '#b45309', 'line-width': 1, 'line-dasharray': [4, 3] },
+  }, below)
+  map.addLayer({
+    id: 'gh-sky-now', type: 'line', source: 'gh-sky', filter: ['==', ['get', 'year'], false],
+    paint: { 'line-color': '#d97706', 'line-width': 3 },
+  }, below)
   map.addSource(LAYERS.areaDots, { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: LAYERS.areaDots, type: 'circle', source: LAYERS.areaDots,
@@ -275,6 +284,34 @@ export function setMask(
   setData(map, 'gh-mask', centre && fov < 360
     ? buildConePolygon(centre[0], centre[1], radiusKm * 1.05, azimuth + 180, 360 - fov)
     : null)
+}
+
+/** Towards the object now, and towards the sun on the longest and shortest day. */
+export function setSkyLines(
+  map: maplibregl.Map,
+  lines: { now: [number, number][]; year: [number, number][][] } | null,
+) {
+  const feature = (coordinates: [number, number][], year: boolean): Feature => ({
+    type: 'Feature', properties: { year }, geometry: { type: 'LineString', coordinates },
+  })
+  setData(map, 'gh-sky', lines && {
+    type: 'FeatureCollection',
+    features: [...lines.year.map((l) => feature(l, true)), feature(lines.now, false)],
+  })
+}
+
+/** Without a fade, which the 3D terrain would catch half-way. */
+export function setNow(map: maplibregl.Map, layer: string, property: string, value: unknown) {
+  map.setPaintProperty(layer, `${property}-transition`, { duration: 0 })
+  map.setPaintProperty(layer, property, value)
+}
+
+/** No bright areas at night: what dims outside the cone, and the light of the hills. */
+export function setNightOverlays(map: maplibregl.Map, night: boolean) {
+  setNow(map, 'gh-mask', 'fill-color', night ? '#000000' : '#ffffff')
+  if (map.getLayer('gh-hillshade')) {
+    setNow(map, 'gh-hillshade', 'hillshade-highlight-color', night ? '#3f3f46' : '#ffffff')
+  }
 }
 
 export const OBSTACLE_LAYERS = [

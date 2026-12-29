@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { currentRun, useMapStore } from '../store/useMapStore'
 import { ResultContent, resultHeadline } from './BottomPanel'
+import NightSwitch from './sidebar/NightSwitch'
 import CalculateBar from './sidebar/CalculateBar'
 import ResetButton from './sidebar/ResetButton'
 import SettingsContent from './sidebar/SettingsContent'
@@ -88,7 +89,8 @@ export default function BottomSheet() {
                 ))}
               </div>
             )}
-            <span className="ml-auto">
+            <span className="ml-auto flex items-center gap-1">
+              <NightSwitch />
               <ResetButton />
             </span>
           </div>

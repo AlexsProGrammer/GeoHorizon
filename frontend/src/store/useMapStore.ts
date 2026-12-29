@@ -16,7 +16,10 @@ import {
   type ServerLimits,
   type Warning,
 } from '../services/api'
+import { isoDay, type Planet, type SkyGoal } from '../services/aim'
 import { DEFAULT_SETTINGS } from '../services/defaults'
+import { loadNight, saveNight, type NightMode } from '../services/night'
+import { SKY_GOALS } from '../services/presets'
 import { estimateGridPointCount, pointInCoverage } from '../services/geometry'
 import { FINAL_STATES, isRunning } from '../services/jobTracker'
 import {
@@ -103,7 +106,15 @@ type DisplaySettings = SpotFilters & {
   heatOpacity: number
   showPositions: boolean // the dots, in addition to the heatmap
   farMeasure: FarMeasure
+  skyGoal: SkyGoal | null
+  skyBody: Planet
+  skyDate: string // 'YYYY-MM-DD'
+  skyTime: string // 'HH:MM'
+  skyTurned: boolean // the cone was turned by hand, so it no longer follows the date
 }
+
+/** A change of one of these shows another moment. */
+const SKY_KEYS = ['skyGoal', 'skyBody', 'skyDate', 'skyTime'] as const
 
 /** What ``reset`` removed, to bring it back. */
 type ResetCopy = Pick<
@@ -144,8 +155,17 @@ export interface MapState extends Settings, DisplaySettings {
   notice: string | null
   hover: HoverInfo | null
 
+  skyAt: number | null // the moment picked with the slider, in ms
+  night: NightMode
+
   set: (settings: Partial<Settings & DisplaySettings>) => void
   setSearchMode: (mode: SearchMode) => void
+  /** ``null`` keeps the cone and forgets the goal. */
+  chooseSkyGoal: (goal: SkyGoal | null) => void
+  /** Follow the date again after the cone was turned. */
+  followSky: () => void
+  setSkyAt: (time: number | null) => void
+  setNight: (mode: NightMode) => void
   setDataset: (filename: string) => void
   /** Returns false, with a notice, for a position without elevation data. */
   placeObserver: (lng: number, lat: number) => boolean
@@ -259,6 +279,13 @@ export const useMapStore = create<MapState>((set, get) => {
     heatOpacity: 0.7,
     showPositions: false,
     farMeasure: 'distance',
+    skyGoal: null,
+    skyBody: 'Jupiter',
+    skyDate: isoDay(new Date()),
+    skyTime: '22:00',
+    skyTurned: false,
+    skyAt: null,
+    night: loadNight(),
     selected: null,
     editingArea: false,
     settled: viewOfCone(DEFAULT_SETTINGS),
@@ -287,13 +314,37 @@ export const useMapStore = create<MapState>((set, get) => {
     hover: null,
 
     set: (settings) =>
-      set((state) => ({
-        ...settings,
-        estimatedPointCount: estimateGridPointCount(
-          state.searchPolygon,
-          settings.gridStepM ?? state.gridStepM,
-        ),
-      })),
+      set((state) => {
+        // Turning the cone by hand ends following the date; a link brings its own goal.
+        const turns = state.skyGoal !== null && !('skyGoal' in settings) &&
+          ('azimuth' in settings || 'panoramicMode' in settings ||
+            (state.skyGoal === 'planet' && 'targetAltitudeDeg' in settings))
+        const far = settings.goal === 'far' && !('skyGoal' in settings)
+        return {
+          ...(turns && { skyTurned: true }),
+          ...(far && { skyGoal: null, skyTurned: false }),
+          ...((far || SKY_KEYS.some((key) => key in settings)) && { skyAt: null }),
+          ...settings,
+          estimatedPointCount: estimateGridPointCount(
+            state.searchPolygon,
+            settings.gridStepM ?? state.gridStepM,
+          ),
+        }
+      }),
+
+    chooseSkyGoal: (skyGoal) => {
+      const preset = SKY_GOALS.find((goal) => goal.key === skyGoal)
+      set({
+        skyGoal, skyTurned: false, skyAt: null,
+        ...(preset && { goal: 'sky', ...preset.settings }),
+      })
+    },
+    followSky: () => get().chooseSkyGoal(get().skyGoal),
+    setSkyAt: (skyAt) => set({ skyAt }),
+    setNight: (night) => {
+      saveNight(night)
+      set({ night })
+    },
 
     setSearchMode: (searchMode) => {
       if (searchMode === get().searchMode) return

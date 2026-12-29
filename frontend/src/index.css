@@ -113,3 +113,110 @@
   box-shadow: 0 0 0 1px #18181b;
   transform: rotate(45deg);
 }
+
+/* ---- Night mode --------------------------------------------------------------
+   The utility classes read these variables, so redefining them darkens everything. */
+html[data-night='dark'],
+html[data-night='red'] {
+  color-scheme: dark;
+  background: #18181b;
+
+  --color-white: #18181b;
+  --color-zinc-50: #1f1f23;
+  --color-zinc-100: #27272a;
+  --color-zinc-200: #3f3f46;
+  --color-zinc-300: #52525b;
+  --color-zinc-400: #8b8b94;
+  --color-zinc-500: #a1a1aa;
+  --color-zinc-600: #bdbdc4;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #e4e4e7;
+  --color-zinc-900: #f4f4f5;
+  --color-emerald-50: #052e21;
+  --color-emerald-600: #10b981;
+  --color-emerald-700: #34d399;
+  --color-amber-50: #2a1e05;
+  --color-amber-100: #3a2a07;
+  --color-amber-300: #92701a;
+  --color-amber-700: #fbbf24;
+  --color-amber-800: #fcd34d;
+  --color-amber-900: #fde68a;
+  --color-red-50: #2a0e0e;
+  --color-red-100: #3a1414;
+  --color-red-300: #7f2a2a;
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+  --color-blue-50: #0c1a33;
+  --color-blue-200: #1e3a6e;
+  --color-blue-700: #60a5fa;
+}
+
+/* MapLibre draws its own controls, with dark icons on white. */
+html:is([data-night='dark'], [data-night='red']) :is(
+  .maplibregl-ctrl-group, .maplibregl-ctrl-scale, .maplibregl-ctrl-attrib
+) {
+  filter: invert(0.92);
+}
+
+/* Red: everything in shades of red on black, to keep the eyes adapted to the dark.
+   On black, even pure red has a contrast of only 5.25 : 1, so every text is as bright
+   as it can be, and every ground nearly black. */
+html[data-night='red'] {
+  background: #000;
+
+  --color-white: #000000;
+  --color-zinc-50: #0a0a0a;
+  --color-zinc-100: #141414;
+  --color-zinc-200: #262626;
+  --color-zinc-300: #6e6e6e;
+  --color-zinc-400: #fafafa;
+  --color-zinc-500: #fafafa;
+  --color-zinc-600: #fafafa;
+  --color-zinc-700: #fafafa;
+  --color-zinc-800: #fafafa;
+  --color-zinc-900: #fafafa;
+  --color-emerald-50: #141414;
+  --color-emerald-600: #fafafa;
+  --color-emerald-700: #fafafa;
+  --color-amber-50: #000000;
+  --color-amber-100: #141414;
+  --color-amber-700: #fafafa;
+  --color-amber-800: #fafafa;
+  --color-amber-900: #fafafa;
+  --color-red-50: #000000;
+  --color-red-100: #141414;
+  --color-red-600: #fafafa;
+  --color-red-700: #fafafa;
+  --color-blue-50: #0a0a0a;
+  --color-blue-700: #fafafa;
+}
+
+/* First to greys of the same brightness, then only the red of them. */
+html[data-night='red'] #root {
+  filter: grayscale(1);
+}
+
+html[data-night='red'] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: #f00;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+html[data-night='red'] ::placeholder {
+  color: #fafafa;
+}
+
+/* Inverted by the rule above, so black becomes the brightest. */
+html[data-night='red'] :is(.maplibregl-ctrl-scale, .maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib a) {
+  color: #000;
+}
+
+/* The chosen button cannot be told by its colour. */
+html[data-night='red'] [aria-pressed='true'] {
+  outline: 1px solid #fafafa;
+  outline-offset: -1px;
+}

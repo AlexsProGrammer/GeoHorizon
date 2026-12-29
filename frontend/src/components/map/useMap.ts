@@ -5,6 +5,7 @@ import { Protocol } from 'pmtiles'
 import { loadMapStyle } from '../../services/mapStyle'
 import { useMapStore } from '../../store/useMapStore'
 import { addOverlays } from './layers'
+import { nightStart } from './useNightMap'
 
 maplibregl.addProtocol('pmtiles', new Protocol().tile)
 
@@ -21,9 +22,10 @@ export function useMap(container: RefObject<HTMLDivElement>): maplibregl.Map | n
     loadMapStyle()
       .then((style) => {
         if (removed || !container.current) return
+        const start = nightStart(style)
         const created = new maplibregl.Map({
           container: container.current,
-          style,
+          style: start.style,
           center: DEFAULT_CENTER,
           zoom: 12,
           // Lets the camera get close to the ground without going below it.
@@ -31,6 +33,7 @@ export function useMap(container: RefObject<HTMLDivElement>): maplibregl.Map | n
           maxZoom: 22,
         })
         map = created
+        start.remember(created)
         created.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
         created.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
         created.on('load', () => {

@@ -7,6 +7,7 @@ import MapView from './components/MapView'
 import ProgressBar from './components/ProgressBar'
 import ResultNotices from './components/ResultNotices'
 import SearchBox from './components/SearchBox'
+import { FollowSky } from './hooks/useSky'
 import { useIsPhone } from './hooks/useMediaQuery'
 import { useTaskWebSocket } from './hooks/useTaskWebSocket'
 import { decodeView } from './services/share'
@@ -41,10 +42,13 @@ function useStartup() {
 export default function App() {
   useTaskWebSocket()
   useStartup()
+  const night = useMapStore((s) => s.night)
+  useEffect(() => void (document.documentElement.dataset.night = night), [night])
   const phone = useIsPhone()
 
   return (
     <div className="flex h-dvh w-screen overflow-hidden bg-zinc-100 text-zinc-900">
+      <FollowSky />
       {!phone && <Sidebar />}
       <main className="flex min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1">

@@ -1,5 +1,5 @@
 import { GROUND, GROUND_STYLES, TREETOP_PATTERN } from '../services/ground'
-import { BORDERS, PALETTES, type FarMeasure, type PaletteName } from '../services/heatmap'
+import { BORDERS, NIGHT_STEPS, PALETTES, type FarMeasure, type PaletteName } from '../services/heatmap'
 import { currentRun, useMapStore } from '../store/useMapStore'
 import { Check, selectClass } from './sidebar/controls'
 import { GOAL_LABELS, QUALITY, QUALITY_KEYS, type QualityKey } from '../services/quality'
@@ -31,6 +31,7 @@ function HeatmapLegend() {
   const opacity = useMapStore((s) => s.heatOpacity)
   const measure = useMapStore((s) => s.farMeasure)
   const positions = useMapStore((s) => s.showPositions)
+  const red = useMapStore((s) => s.night === 'red')
   const set = useMapStore((s) => s.set)
   const what = goal === 'sky'
     ? 'Open share of the view'
@@ -43,7 +44,7 @@ function HeatmapLegend() {
       <p>{what}</p>
       <div>
         <div className="flex h-3 overflow-hidden rounded" aria-hidden="true">
-          {PALETTES[palette].map((colour) => (
+          {(red ? NIGHT_STEPS : PALETTES[palette]).map((colour) => (
             <span key={colour} className="flex-1" style={{ backgroundColor: colour }} />
           ))}
         </div>
@@ -68,7 +69,8 @@ function HeatmapLegend() {
           </select>
         </label>
       )}
-      <label className="flex items-center justify-between gap-2">
+      {red && <p>In red mode, brighter is better.</p>}
+      <label className={`flex items-center justify-between gap-2 ${red ? 'hidden' : ''}`}>
         Colours
         <select value={palette} className={selectClass}
           onChange={(e) => set({ palette: e.target.value as PaletteName })}>

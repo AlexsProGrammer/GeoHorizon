@@ -35,6 +35,16 @@ Row 1 was calculated on 2026-12-27 with `merged_oberbayern.tif` and `traunreut.p
 cover the position. Import an extract that does before judging it, and add
 [far terrain](../README.md#far-terrain-for-the-distant-horizon) to check the distant horizon.
 
+## Sunset and sunrise moments
+
+With a sun or moon goal the row also holds the calculated moment. Watch it on site and note when the
+object really disappears or appears. It should match within a few minutes.
+
+| # | Position | Day | Calculated | Seen | Difference | Explanation or issue |
+|---|---|---|---|---|---|---|
+| 1 | | | | | | |
+| 2 | | | | | | |
+
 ## When a good place is rated badly
 
 First compare the tree heights and forest outlines (data manager, obstacle layer), then the

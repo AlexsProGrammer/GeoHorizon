@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1, 0.7.0, 0.8.0, 0.9.0) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1, 0.7.0, 0.8.0, 0.9.0, 0.10.0) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -61,9 +61,8 @@ This needs you, not a code change. The app now warns about both gaps in the data
 
 Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
-1. **Sun, moon and planet positions** for a date and place. These can be calculated offline.
-2. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
-3. **Light pollution layer** for stargazing (optional).
+1. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
+2. **Light pollution layer** for stargazing (optional).
 
 ---
 

@@ -31,6 +31,8 @@ import { useGround } from './map/useGround'
 import { useHeatmap } from './map/useHeatmap'
 import { useHover } from './map/useHover'
 import { useMap } from './map/useMap'
+import { useNightMap } from './map/useNightMap'
+import { useSkyLines } from './map/useSkyLines'
 import { useRotateHandle, useSpotMarkers } from './map/useViewMarkers'
 
 export default function MapView() {
@@ -42,6 +44,7 @@ export default function MapView() {
   useAreaEditing(map)
   const range = useHeatmap(map)
   useGround(map)
+  useSkyLines(map)
   const area = useLiveArea()
 
   const searchMode = useMapStore((s) => s.searchMode)
@@ -178,6 +181,7 @@ export default function MapView() {
   useEffect(() => {
     if (map) setHillshade(map, dataset, hillShading)
   }, [map, dataset, hillShading])
+  useNightMap(map)
 
   const coverage = datasets.find((d) => d.filename === dataset)
   useEffect(() => {

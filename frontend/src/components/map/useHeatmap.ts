@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type maplibregl from 'maplibre-gl'
 import type { AreaResult } from '../../services/api'
 import {
-  filteredOut, heatmapPixels, heatValues, PALETTES, valueRange,
+  filteredOut, heatmapPixels, heatValues, NIGHT_NO_DATA, NIGHT_STEPS, PALETTES, valueRange,
 } from '../../services/heatmap'
 import { qualityOfScore } from '../../services/quality'
 import { sameView } from '../../services/skyline'
@@ -29,6 +29,7 @@ export function useHeatmap(map: maplibregl.Map | null): Range {
   const measure = useMapStore((s) => s.farMeasure)
   const palette = useMapStore((s) => s.palette)
   const compare = useMapStore((s) => s.compare)
+  const red = useMapStore((s) => s.night === 'red')
   const minScore = useMapStore((s) => s.minScore)
   const maxBlockedDeg = useMapStore((s) => s.maxBlockedDeg)
   const visibility = useMapStore((s) => s.legendVisibility)
@@ -63,7 +64,8 @@ export function useHeatmap(map: maplibregl.Map | null): Range {
     const { grid } = result.meta
     const cells = result.features.map((f) => f.properties.cell!)
     const image = heatmapPixels(grid, cells, heat.values, {
-      palette: PALETTES[palette], range: shown ?? undefined, hidden,
+      palette: red ? NIGHT_STEPS : PALETTES[palette], noData: red ? NIGHT_NO_DATA : undefined,
+      range: shown ?? undefined, hidden,
     })
     canvas.current ??= document.createElement('canvas')
     canvas.current.width = image.width
@@ -82,7 +84,7 @@ export function useHeatmap(map: maplibregl.Map | null): Range {
       draw.current()
     })
   }, [map, result, layers, azimuth, fov, target, goal, measure, palette, compare, minScore,
-    maxBlockedDeg, visibility])
+    maxBlockedDeg, visibility, red])
 
   useEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current)

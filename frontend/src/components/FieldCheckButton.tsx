@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useSkyView } from '../hooks/useSky'
+import { crossingText, dayLabel } from '../services/aim'
 import type { PointView } from '../services/api'
 import { fieldCheckRow } from '../services/fieldCheck'
 import { useMapStore, viewOfCone } from '../store/useMapStore'
@@ -6,10 +8,15 @@ import { buttonClass } from './ResultsPanel'
 
 export default function FieldCheckButton({ result }: { result: PointView }) {
   const [copied, setCopied] = useState<{ row: string; done: boolean } | null>(null)
+  const { view: sky } = useSkyView()
 
   async function copy() {
     const state = useMapStore.getState()
-    const row = fieldCheckRow(result, viewOfCone(state), state.goal)
+    const moment = sky?.crossing
+      ? `${dayLabel(sky.crossing.time)}: ` +
+        crossingText(sky.body, sky.kind, sky.crossing, sky.official)
+      : undefined
+    const row = fieldCheckRow(result, viewOfCone(state), state.goal, moment)
     try {
       // Only available over HTTPS or on localhost.
       await navigator.clipboard.writeText(row)

@@ -1,11 +1,16 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useMapStore } from '../../store/useMapStore'
-import { PRESETS } from '../../services/presets'
+import { SKY_GOALS } from '../../services/presets'
 import { buttonClass } from '../ResultsPanel'
 import { segmentClass } from './controls'
+import SkyPicker from './SkyPicker'
 
 export default function GoalSection() {
-  const { goal, set } = useMapStore(useShallow((s) => ({ goal: s.goal, set: s.set })))
+  const { goal, skyGoal, set, chooseSkyGoal } = useMapStore(
+    useShallow((s) => ({
+      goal: s.goal, skyGoal: s.skyGoal, set: s.set, chooseSkyGoal: s.chooseSkyGoal,
+    })),
+  )
 
   return (
     <section>
@@ -19,12 +24,16 @@ export default function GoalSection() {
         ))}
       </div>
       <div className="mt-2 flex flex-wrap gap-1">
-        {PRESETS.map((preset) => (
-          <button key={preset.label} onClick={() => set(preset.settings)} className={buttonClass}>
-            {preset.label}
+        {SKY_GOALS.map(({ key, label }) => (
+          <button key={key} aria-pressed={skyGoal === key}
+            // A second press keeps the cone and forgets the goal.
+            onClick={() => chooseSkyGoal(skyGoal === key ? null : key)}
+            className={`${buttonClass} aria-pressed:border-emerald-600 aria-pressed:bg-emerald-50 aria-pressed:text-emerald-700`}>
+            {label}
           </button>
         ))}
       </div>
+      <SkyPicker />
     </section>
   )
 }

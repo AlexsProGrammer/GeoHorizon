@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.10.0] - Unreleased
+Sun, moon, planets and night mode (audit 2 plan 09).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. Only the frontend
+  changed: nothing has to be imported, prepared or calculated again.
+- The presets “Sunset / sunrise”, “Low planet” and “Stargazing” are replaced by goals, and
+  “Far view” by the existing “Far landscape” button. Old links and favourites work as before.
+
+### Added
+- Goals: sunset, sunrise, moonrise, moonset, a planet at a time, and stars. The app turns the view
+  to the right direction for the place and date, until you turn it yourself; then “Follow the date”
+  brings it back. Where the object does not rise or set, the app says so and offers the next time.
+- For one place with a result: the path through the skyline chart, a time slider, and the moment
+  in words, such as “The sun disappears behind the forest at 20:41, 12 minutes before the official
+  sunset.” Other disappearances between hills are listed too.
+- For sunsets and sunrises: the directions of the longest and shortest day on the map and in the
+  chart, and in which months the skyline leaves it free.
+- A line on the map towards the sun, moon or planet at the chosen moment.
+- Night mode next to “Reset”: light, dark or red, remembered in the browser.
+- Links and favourites keep the goal, its date, and the planet and time.
+- “Copy for the field check” includes the calculated moment.
+
+### Changed
+- New dependency: `astronomy-engine` 2.1.19 (MIT), which works offline and is only loaded when a
+  goal needs it.
+
 ## [0.9.0] - Unreleased
 One place: answer, skyline, visible ground (audit 2 plan 08).
 

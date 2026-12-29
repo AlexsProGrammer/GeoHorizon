@@ -16,6 +16,13 @@ export const PALETTES = {
 }
 export type PaletteName = keyof typeof PALETTES
 
+/** Red night mode shows greys as red: the steps differ in brightness only. */
+export const NIGHT_STEPS = [
+  '#242424', '#424242', '#5e5e5e', '#7c7c7c', '#a0a0a0', '#cacaca', '#ffffff',
+]
+/** And what has no data is hatched black, which is none of the steps. */
+export const NIGHT_NO_DATA = [[0, 0, 0], [110, 110, 110]]
+
 /** What the far view goal colours by. */
 export type FarMeasure = 'distance' | 'area'
 
@@ -132,6 +139,7 @@ export function heatmapPixels(
     palette: string[]
     range?: [number, number]
     hidden?: (index: number) => boolean
+    noData?: number[][]
   },
 ): Pixels {
   // Some pixels per position, so that there is room for the hatching.
@@ -139,6 +147,7 @@ export function heatmapPixels(
   const width = grid.cols * scale
   const height = grid.rows * scale
   const data = new Uint8ClampedArray(width * height * 4)
+  const grey = options.noData ?? GREY
   const colours = options.palette.map((hex) =>
     [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)))
   for (let i = 0; i < cells.length; i++) {
@@ -149,7 +158,7 @@ export function heatmapPixels(
     const colour = Number.isNaN(value) ? null : colours[stepOf(value, options.range)]
     for (let y = top; y < top + scale; y++) {
       for (let x = left; x < left + scale; x++) {
-        const rgb = colour ?? GREY[(x + y) % scale < scale / 2 ? 0 : 1]
+        const rgb = colour ?? grey[(x + y) % scale < scale / 2 ? 0 : 1]
         const at = 4 * (y * width + x)
         data[at] = rgb[0]
         data[at + 1] = rgb[1]

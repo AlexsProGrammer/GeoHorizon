@@ -11,6 +11,8 @@ import { copyPicture } from '../services/picture'
 import { QUALITY } from '../services/quality'
 import { RANGES } from '../services/share'
 import { buttonClass } from './ResultsPanel'
+import { SkyControls, SkyPathLayer, SkySentence } from './SkyChart'
+import { useSkyView } from '../hooks/useSky'
 
 const HEIGHT = 162
 const LEFT = 30
@@ -51,6 +53,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
   const azimuth = useMapStore((s) => s.chartAzimuth)
   const pinned = useMapStore((s) => s.chartPinned)
   const { set, setChartAzimuth, pinChart, releaseChart } = useMapStore.getState()
+  const sky = useSkyView()
 
   useEffect(() => {
     const element = container.current
@@ -74,7 +77,11 @@ export default function HorizonChart({ result }: { result: PointView }) {
   const span = zoomed && canZoom ? view.fov + 2 * margin : 360
   const left = (zoomed && canZoom ? view.azimuth - span / 2 : settings.azimuth - 180) -
     RAY_STEP / 2
-  const model = dragModel ?? chartModel(horizon, view.target, left, span)
+  // With a path there is room above the horizon to see it arrive.
+  const model = dragModel ??
+    chartModel(horizon, sky.view
+      ? Math.max(view.target, ...horizon.map((h) => (h.angle_deg ?? 0) + 4), 4)
+      : view.target, left, span)
   const plot = Math.max(1, width - LEFT)
   const pxPerDeg = plot / model.span
   const x = (offset: number) => LEFT + offset * pxPerDeg
@@ -208,6 +215,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
           {picture ?? 'Copy picture'}
         </button>
       </div>
+      <SkySentence sky={sky} />
       <p className="sr-only">{summary}</p>
       <div ref={container} tabIndex={0} onKeyDown={key} role="group"
         aria-label="Horizon chart. Arrow keys move along the horizon, with Shift in steps of 10 degrees."
@@ -232,7 +240,7 @@ export default function HorizonChart({ result }: { result: PointView }) {
           <defs>
             <pattern id="unknown-hatch" width="6" height="6" patternUnits="userSpaceOnUse"
               patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="6" stroke="#71717a" strokeWidth="2" />
+              <line x1="0" y1="0" x2="0" y2="6" stroke="var(--color-zinc-500, #71717a)" strokeWidth="2" />
             </pattern>
           </defs>
 
@@ -249,19 +257,19 @@ export default function HorizonChart({ result }: { result: PointView }) {
           <line x1={LEFT} x2={width} y1={y(0)} y2={y(0)} stroke="#a1a1aa" strokeWidth="1" />
           {outside.map(([from, to]) => (
             <rect key={from} x={x(from)} y={TOP} width={(to - from) * pxPerDeg}
-              height={PLOT_BOTTOM - TOP} fill="#ffffff" opacity="0.65" />
+              height={PLOT_BOTTOM - TOP} fill="var(--color-white, #ffffff)" opacity="0.65" />
           ))}
           {view.fov < 360 && windows.map(([from, to]) => (
             <rect key={from} data-cone x={x(from)} y={TOP} width={(to - from) * pxPerDeg}
               height={PLOT_BOTTOM - TOP} fill="none" stroke="#1e78ff" strokeWidth="1.5" />
           ))}
           <line data-target x1={LEFT} x2={width} y1={y(view.target)} y2={y(view.target)}
-            stroke="#1d4ed8" strokeWidth="1.5" strokeDasharray="6 3" />
+            stroke="var(--color-blue-700, #1d4ed8)" strokeWidth="1.5" strokeDasharray="6 3" />
 
           {/* The lowest label is left out where it would overlap the 0° one. */}
           {[...(y(model.yMin) - y(0) < LABEL_PX ? [] : [model.yMin]), 0, model.yMax].map((angle) => (
             <text key={angle} x={LEFT - 4} y={y(angle) + 3} textAnchor="end" fontSize="10"
-              fill="#71717a">
+              fill="var(--color-zinc-500, #71717a)">
               {angle}°
             </text>
           ))}
@@ -269,32 +277,36 @@ export default function HorizonChart({ result }: { result: PointView }) {
             <text key={tick.offset} x={x(tick.offset)} y={PLOT_BOTTOM + 12}
               // A label at the edge would be cut off.
               textAnchor={x(tick.offset) > width - 14 ? 'end' : 'middle'}
-              fontSize="10" fontWeight={tick.cardinal ? 700 : 400} fill="#52525b">
+              fontSize="10" fontWeight={tick.cardinal ? 700 : 400} fill="var(--color-zinc-600, #52525b)">
               {tick.label}
             </text>
           ))}
 
           {/* Darker: checked farther. Hatched: the data ends early. */}
           <text x={LEFT - 4} y={STRIP_Y + STRIP_HEIGHT - 1} textAnchor="end" fontSize="9"
-            fill="#71717a">
+            fill="var(--color-zinc-500, #71717a)">
             data
           </text>
           {Array.from({ length: SHADES }, (_, i) => (
             <path key={i} d={strip(shown.filter((h) => shadeOf(h) === i + 1), STRIP_Y, STRIP_HEIGHT)}
-              fill="#3f3f46" opacity={(i + 1) / SHADES} />
+              fill="var(--color-zinc-700, #3f3f46)" opacity={(i + 1) / SHADES} />
           ))}
           <path d={strip(shown.filter((h) => h.checked_km < earlyKm), STRIP_Y, STRIP_HEIGHT)}
-            fill="#ffffff" />
+            fill="var(--color-white, #ffffff)" />
           <path d={strip(shown.filter((h) => h.checked_km < earlyKm), STRIP_Y, STRIP_HEIGHT)}
             fill="url(#unknown-hatch)" />
 
+          <SkyPathLayer sky={sky} model={model} x={x} y={y}
+            plot={{ left: LEFT, right: width, top: TOP, bottom: PLOT_BOTTOM }} />
+
           {picked && rayOffset(picked) < model.span && (
             <line x1={x(rayOffset(picked) + RAY_STEP / 2)} x2={x(rayOffset(picked) + RAY_STEP / 2)}
-              y1={TOP} y2={STRIP_Y + STRIP_HEIGHT} stroke="#18181b"
+              y1={TOP} y2={STRIP_Y + STRIP_HEIGHT} stroke="var(--color-zinc-900, #18181b)"
               strokeWidth={pinned ? 2 : 1} />
           )}
         </svg>
       </div>
+      <SkyControls sky={sky} />
       <ul className="flex flex-wrap gap-x-3 text-[10px] text-zinc-500">
         {['Terrain', 'Forest or trees', 'Building'].map((label, i) => (
           <li key={label} className="flex items-center gap-1">

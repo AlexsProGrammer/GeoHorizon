@@ -4,7 +4,9 @@ import { create } from 'zustand'
 import {
   deleteDataset,
   fetchImportedDatasets,
+  removeHeight,
   scanImports,
+  setHeight,
   startImport,
   type ImportFile,
   type ImportOptions,
@@ -14,6 +16,17 @@ import {
 } from '../services/api'
 import { isRunning } from '../services/jobTracker'
 import { useMapStore } from './useMapStore'
+
+/** A forest or building of the obstacle layer whose height is being entered. */
+export interface Obstacle {
+  osmType: string
+  osmId: number
+  kind: 'forest' | 'building'
+  height: number | null
+  byHand: boolean
+}
+
+type Layer = 'showElevation' | 'showObstacleCoverage' | 'showObstacles' | 'showMeasured'
 
 export interface DataState {
   files: ImportFile[]
@@ -26,7 +39,13 @@ export interface DataState {
   showElevation: boolean
   showObstacleCoverage: boolean
   showObstacles: boolean
-  toggle: (layer: 'showElevation' | 'showObstacleCoverage' | 'showObstacles') => void
+  showMeasured: boolean
+  editing: Obstacle | null
+  heightsRevision: number // raised by every change, so that the tiles are loaded again
+  toggle: (layer: Layer) => void
+  edit: (obstacle: Obstacle | null) => void
+  /** ``null`` removes the height that was entered by hand. */
+  saveHeight: (height: number | null) => Promise<void>
   refresh: () => Promise<void>
   start: (options: ImportOptions) => Promise<void>
   remove: (filename: string) => Promise<void>
@@ -50,8 +69,26 @@ export const useDataStore = create<DataState>((set, get) => ({
   showElevation: false,
   showObstacleCoverage: false,
   showObstacles: false,
+  showMeasured: false,
+  editing: null,
+  heightsRevision: 0,
 
-  toggle: (layer) => set((state) => ({ [layer]: !state[layer] })),
+  toggle: (layer) => set((state) => ({ [layer]: !state[layer], editing: null })),
+  edit: (editing) => set({ editing }),
+
+  saveHeight: async (height) => {
+    const { editing } = get()
+    if (!editing) return
+    try {
+      if (height === null) await removeHeight(editing.osmType, editing.osmId)
+      else await setHeight(editing.osmType, editing.osmId, height)
+    } catch (error) {
+      set({ error: message(error) })
+      return
+    }
+    set((state) => ({ editing: null, heightsRevision: state.heightsRevision + 1 }))
+    await get().refresh()
+  },
 
   refresh: async () => {
     try {

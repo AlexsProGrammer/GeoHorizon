@@ -96,14 +96,15 @@ def scene(tmp_path, monkeypatch, request):
 class _Db:
     """Stands in for the session: the ``datasets`` table."""
 
-    def __init__(self, rows, far=()):
-        self.rows, self.far = rows, list(far)
+    def __init__(self, rows, far=(), overrides=()):
+        self.rows, self.far, self.overrides = rows, list(far), list(overrides)
 
-    def execute(self, _statement):
+    def execute(self, statement):
+        self.asked = str(statement)
         return self
 
     def all(self):
-        return self.rows
+        return self.overrides if "height_overrides" in self.asked else self.rows
 
     def scalars(self):
         return iter(self.far)

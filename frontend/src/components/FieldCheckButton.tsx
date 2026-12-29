@@ -1,0 +1,32 @@
+import { useState } from 'react'
+import type { PointView } from '../services/api'
+import { fieldCheckRow } from '../services/fieldCheck'
+import { buttonClass } from './ResultsPanel'
+
+export default function FieldCheckButton({ result }: { result: PointView }) {
+  const [copied, setCopied] = useState<{ row: string; done: boolean } | null>(null)
+
+  async function copy() {
+    const row = fieldCheckRow(result)
+    try {
+      // Only available over HTTPS or on localhost.
+      await navigator.clipboard.writeText(row)
+      setCopied({ row, done: true })
+    } catch {
+      setCopied({ row, done: false })
+    }
+  }
+
+  return (
+    <>
+      <button className={buttonClass} onClick={() => void copy()}>
+        {copied?.done ? 'Copied' : 'Copy for the field check'}
+      </button>
+      {copied && !copied.done && (
+        <input readOnly value={copied.row} aria-label="Row for the field check"
+          onFocus={(e) => e.target.select()}
+          className="w-full rounded border border-zinc-300 px-1.5 py-1 text-xs text-zinc-700" />
+      )}
+    </>
+  )
+}

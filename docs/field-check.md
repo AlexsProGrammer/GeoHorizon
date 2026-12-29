@@ -12,11 +12,15 @@ forest. For each, calculate it in “One place”, then note what you see on sit
 compass direction. Compass readings are usually magnetic; the app uses true north (in Bavaria the
 difference is a few degrees).
 
+“Copy for the field check” below a result in “One place” gives a table row with position, settings and
+the app's answer. Paste it below and fill in the rest.
+
 The OpenStreetMap extract must cover the place, otherwise the app sees no trees or buildings.
 
 ## Places
 
-Settings unless noted: target altitude 2°, check distance 100 km, observer height 1.8 m.
+Settings unless noted: target altitude 2°, check distance 100 km, observer height 1.8 m,
+tree height 25 m, building height 15 m.
 
 | # | Type | Position | Direction (width) | What you really see | App answer | Match? | Explanation or issue |
 |---|---|---|---|---|---|---|---|

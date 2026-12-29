@@ -5,6 +5,7 @@ import { activeWarnings, currentRun, isFaded, useMapStore } from '../store/useMa
 import { destinationPoint, pointInCoverage, uncoveredArea } from '../services/geometry'
 import { OBSTACLE_WARNINGS } from '../services/warnings'
 import Compass from './Compass'
+import HeightEditor from './HeightEditor'
 import HoverTooltip from './HoverTooltip'
 import {
   previewCentre,
@@ -92,9 +93,14 @@ export default function MapView() {
   const showElevation = useDataStore((s) => s.showElevation)
   const showObstacleCoverage = useDataStore((s) => s.showObstacleCoverage)
   const showObstacles = useDataStore((s) => s.showObstacles)
+  const showMeasured = useDataStore((s) => s.showMeasured)
+  const heightsRevision = useDataStore((s) => s.heightsRevision)
   useEffect(() => {
-    if (map) setDataLayers(map, imported, { showElevation, showObstacleCoverage, showObstacles })
-  }, [map, imported, showElevation, showObstacleCoverage, showObstacles])
+    if (!map) return
+    const show = { showElevation, showObstacleCoverage, showObstacles, showMeasured }
+    setDataLayers(map, imported, show, heightsRevision)
+  }, [map, imported, showElevation, showObstacleCoverage, showObstacles, showMeasured,
+    heightsRevision])
 
   const incomplete = useMapStore((s) =>
     activeWarnings(s).some((w) => OBSTACLE_WARNINGS.includes(w.code)),
@@ -150,6 +156,7 @@ export default function MapView() {
       <div ref={containerRef} className="h-full w-full" />
       <Compass map={map} />
       <HoverTooltip />
+      <HeightEditor />
       {searchMode === 'area' && (
         <div className="absolute bottom-6 left-1/2 z-10 max-md:bottom-14 flex w-max max-w-[94%] -translate-x-1/2 items-center gap-2 rounded-lg border border-zinc-300 bg-white/95 px-3 py-2 shadow-lg">
           <span className="text-xs text-zinc-600">

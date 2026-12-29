@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import type maplibregl from 'maplibre-gl'
+import { useDataStore } from '../../store/useDataStore'
 import { useMapStore } from '../../store/useMapStore'
-import { LAYERS, setArea } from './layers'
+import { LAYERS, OBSTACLE_LAYERS, setArea } from './layers'
 
 const LONG_PRESS_MS = 500
 const SLIP_PX = 10 // a finger that moves this far is dragging the map
@@ -29,7 +30,25 @@ export function useAreaDrawing(map: maplibregl.Map | null) {
         const layers = Object.values(LAYERS)
         if (map.queryRenderedFeatures(e.point, { layers }).length) return
       }
+      if (editObstacle(e.point)) return
       place(e.lngLat)
+    }
+    // While the obstacle layer is shown, a click on a shape asks for its height.
+    const editObstacle = (point: maplibregl.Point) => {
+      const layers = OBSTACLE_LAYERS.map((l) => l.id).filter((id) => map.getLayer(id))
+      if (!layers.length) return false
+      const [hit] = map.queryRenderedFeatures(point, { layers })
+      if (!hit) return false
+      const { osm_type, osm_id, height, by_hand } = hit.properties
+      useDataStore.getState().edit({
+        osmType: String(osm_type),
+        osmId: Number(osm_id),
+        kind: hit.sourceLayer === 'buildings' ? 'building' : 'forest',
+        // Vector tiles hold 32-bit numbers.
+        height: typeof height === 'number' ? Math.round(height * 10) / 10 : null,
+        byHand: Boolean(by_hand),
+      })
+      return true
     }
     // A long press sets a position anywhere, also on top of a result.
     const onTouchStart = (e: maplibregl.MapTouchEvent) => {

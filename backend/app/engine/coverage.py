@@ -33,6 +33,9 @@ def coverage_warnings(session, area) -> list[dict]:
 
 # Less than this share of an area counts as missing.
 COVERED_ENOUGH = 0.9
+SURFACE_MAX_CELL_M = 5.0
+# A surface model lies this much above the ground on average, unless it is wrong.
+SURFACE_OFFSET_M = (-1.0, 40.0)
 
 
 def data_warnings(datasets, horizon_km: float) -> list[dict]:
@@ -42,6 +45,16 @@ def data_warnings(datasets, horizon_km: float) -> list[dict]:
     elevation = shapely.union_all([area for row, area in shapes if row.kind == "elevation"])
     warnings = []
     for row, area in shapes:
+        offset = (row.stats or {}).get("height_offset_m") if row.kind == "surface" else None
+        if offset is not None and not SURFACE_OFFSET_M[0] <= offset <= SURFACE_OFFSET_M[1]:
+            warnings.append({
+                "code": "SURFACE_HEIGHTS_SUSPECT",
+                "message": (
+                    f"{row.filename} lies {offset:.0f} m above the ground on average. "
+                    "It may be the wrong file or use another height system."
+                ),
+                "params": {"filename": row.filename, "offset_m": offset},
+            })
         if row.kind != "elevation" or row.role == "far":
             continue
         share = area.intersection(obstacles).area / area.area

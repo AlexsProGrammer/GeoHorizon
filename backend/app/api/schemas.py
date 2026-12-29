@@ -22,7 +22,7 @@ class _ViewRequest(BaseModel):
     horizon_km: Annotated[float, Field(ge=5, le=200)] = 100.0
     radius_km: Annotated[float, Field(ge=0.5, le=50)] = 10.0
     observer_height: Annotated[float, Field(ge=0, le=500)] = 1.8
-    tree_height: Annotated[float, Field(ge=0, le=100)] = 30.0
+    tree_height: Annotated[float, Field(ge=0, le=100)] = 25.0
     building_height: Annotated[float, Field(ge=0, le=100)] = 15.0
 
     @field_validator("azimuth")

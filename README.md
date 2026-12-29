@@ -1,6 +1,6 @@
 # GeoHorizon
 
-Version 0.6.0 · [Changelog](./CHANGELOG.md)
+Version 0.6.1 · [Changelog](./CHANGELOG.md)
 
 GeoHorizon answers one question: **from which places near me is the view towards a direction (or all
 around), above a given altitude, open?** It was made to find spots for sunsets and the night sky.
@@ -21,6 +21,8 @@ services and has no telemetry.
 - Find your way with town, road and peak names, hill shading and a scale bar. Search for a place or
   peak by name, or enter coordinates or a map link.
 - Delete imported data again, and see where forest data or far terrain is missing.
+- Use measured tree and building heights from a surface model, or enter single heights by hand.
+  Best spots say when their rating depends on an assumed tree height.
 - Rate positions by open sky or by how far you can see the landscape.
 - Skip buildings, water and dense forest, and limit the distance to a path.
 - Export spots as GPX or GeoJSON, copy a link, keep favourites.
@@ -62,7 +64,9 @@ unknown, there is no score.
 
 ## Limits
 
-- Tree and building heights are estimates unless OpenStreetMap has them.
+- Tree and building heights are estimates unless a surface model, you or OpenStreetMap give them.
+- A surface model shows the day of its flight. Power lines, cranes and bridges appear in it as solid
+  walls, water can be noisy, and on steep slopes it can add a metre or two that is not there.
 - No seasons: a bare winter forest blocks like a summer one.
 - Weather, haze and clouds are not considered.
 - Accuracy depends on the elevation data.
@@ -201,6 +205,35 @@ as `<name>.poly` (for `town.osm.pbf`: `town.poly`), and it is used instead.
 Forests, scrub, tree rows, hedges, single trees and buildings are obstacles. Paths, roads and water
 are used to find reachable positions, and names of places and peaks for the search.
 
+### Surface model, for measured heights
+
+A surface model (DOM or DSM) is the ground together with trees and buildings. Its height above your
+elevation file is the height of the obstacle, which replaces the guess and also the OpenStreetMap
+value there. A forest that has been cut down disappears. OpenStreetMap still decides which cells are
+buildings and dense forest. Outside the model, and farther than 15 km away, nothing changes.
+
+It needs cells of 5 m or finer, must overlap a detailed elevation file (import that first) and use
+the same height system. Name the file with `dom` or `dsm` as a word of its own, for example
+`district_dom.tif`, or choose the role “Surface (DOM)”. It is never offered to calculate on.
+
+Bavaria publishes [DOM20](https://geodaten.bayern.de/opengeodata/) as tiles of 1 × 1 km with 20 cm
+cells. That is 25 million cells per km², so download only the area you need and reduce it to 1 m
+first, keeping the highest values:
+
+```bash
+gdalbuildvrt dom.vrt dom_tiles/*.tif
+gdalwarp -tr 1 1 -r max -co COMPRESS=DEFLATE -co TILED=YES -co BIGTIFF=IF_SAFER \
+  dom.vrt data/import/district_dom.tif
+```
+
+### Heights by hand
+
+Without a surface model, switch on **Forests and buildings** under **Data**, zoom in, click a shape
+and enter its height. It has priority over OpenStreetMap, but not over a surface model, and stays
+when the `.pbf` file is imported again.
+
+The order is: measured, entered by hand, OpenStreetMap, default.
+
 ### Example: Upper Bavaria
 
 For an elevation file of about 44 × 43 km between Traunstein and Wasserburg. Change the numbers to
@@ -253,7 +286,8 @@ This download needs the internet. For another schema, adapt `frontend/public/sty
 **Everything is red**
 - Positions in forests and towns are red. That is correct.
 - Check direction and “Free above”. At 0° almost nothing passes in hilly land.
-- The default tree height (30 m) may be too high for your area.
+- The default tree height (25 m) may be too high for your area. Import a surface model or enter
+  heights by hand.
 - Data imported before version 0.2.0 can contain zeros where cells are missing. Import it again.
 - Open one red spot in “One place”: the chart shows what blocks, and at which distance. The data
   manager can show the forests and buildings on the map.
@@ -289,12 +323,14 @@ production setup publishes port 3002 only.
 | `GET /ingest/scan` | `files` in `data/import/`, each with its latest job (kept 24 hours) or `null`; `preparing` is the latest preparation job or `null` |
 | `POST /ingest/start` | Imports one file: `{ "filename": "town.pbf" }`. 409 while it is already being imported |
 | `GET /ingest/status/{task_id}` | `state` (`QUEUED`, `RUNNING`, `SUCCESS`, `FAILURE`), `progress`, `step`, `result`, `error`; 404 if unknown |
+| `PUT /ingest/heights/{osm_type}/{osm_id}` | Sets the height of one forest or building: `{ "height": 12 }` (1–400 m); 404 if unknown |
+| `DELETE /ingest/heights/{osm_type}/{osm_id}` | Removes that height again |
 | `GET /ingest/datasets?horizon_km=` | Imported datasets with kind, role, CRS, cell size, size, date and coverage, and `warnings` about missing data for that check distance (default 100) |
 | `DELETE /ingest/datasets/{filename}` | Removes one dataset and what was made from it; 404 if unknown, 409 while an import runs |
 
 For elevation files `POST /ingest/start` also accepts `crs` (e.g. `EPSG:25832`, required when the
 file has none), `nodata` (an extra value for missing cells; giving it keeps zeros) and `role`
-(`detail` or `far`).
+(`detail`, `far` or `surface`).
 
 Elevation is stored as a Cloud Optimized GeoTIFF in a metric CRS; rasters in degrees are
 reprojected to UTM. Missing are the declared nodata value, `-9999`, NaN and values below -500 m or
@@ -314,7 +350,7 @@ rejected with 422:
   "horizon_km": 100,
   "radius_km": 10,
   "observer_height": 1.8,
-  "tree_height": 30, "building_height": 15
+  "tree_height": 25, "building_height": 15
 }
 ```
 
@@ -340,7 +376,8 @@ A point result has the type `PointView` (summary, horizon per azimuth, map dots)
 a GeoJSON `FeatureCollection` of scored positions; `best` and `best_view` hold the indices of up to
 10 positions with the most open sky and the farthest view, at least `max(3 × grid step, 200 m)`
 apart, and `meta.skipped` counts the positions left out per reason. A point result gives the dot
-spacing used in `meta.display_spacing_m`. Results are kept in
+spacing used in `meta.display_spacing_m`. Listed spots of an area also have `score_range`, the
+lowest and highest score with trees of unknown height 5 m lower and higher. Results are kept in
 `data/results/` for 7 days.
 
 ### Map data
@@ -351,7 +388,7 @@ spacing used in `meta.display_spacing_m`. Results are kept in
 | `GET /viewshed/places?q=&limit=10` | `places` (`name`, `kind`, `ele`, `lng`, `lat`): names starting with `q` first, then those containing it |
 | `GET /viewshed/elevation?lng=&lat=&dataset=` | `{ "elevation": 576.67 }`, or `null` without data |
 | `GET /viewshed/terrain/{dataset}/{z}/{x}/{y}.png` | Terrain-RGB tile for the 3D terrain |
-| `GET /viewshed/obstacles/{z}/{x}/{y}.pbf` | Vector tile (zoom ≥ 12) with the layers `vegetation` and `buildings` |
+| `GET /viewshed/obstacles/{z}/{x}/{y}.pbf` | Vector tile (zoom ≥ 12) with the layers `vegetation` and `buildings`; each shape has `osm_type`, `osm_id`, `height` and `by_hand` |
 
 ## Configuration
 

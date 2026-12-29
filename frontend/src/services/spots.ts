@@ -2,7 +2,7 @@
 
 import type { AreaResult, ViewSummary } from './api'
 import { distanceM } from './geometry'
-import { QUALITY, type Goal, type SpotFilters } from './quality'
+import { QUALITY, qualityOfScore, type Goal, type SpotFilters } from './quality'
 
 export const BEST_COUNT = 10
 
@@ -10,6 +10,12 @@ export const BEST_COUNT = 10
 export function goalScore(p: ViewSummary, goal: Goal, radiusKm: number): number | null {
   if (goal === 'sky') return p.score
   return p.ground_m === null ? null : Math.min(1, p.view_distance_km / radiusKm)
+}
+
+/** "60–90%" when the colour depends on the assumed tree height, else ``null``. */
+export function treeHeightRange({ score_range: range }: ViewSummary): string | null {
+  if (!range || qualityOfScore(range[0]) === qualityOfScore(range[1])) return null
+  return `${Math.round(range[0] * 100)}–${Math.round(range[1] * 100)}%`
 }
 
 export function passesFilters(p: ViewSummary, { minScore, maxBlockedDeg }: SpotFilters): boolean {

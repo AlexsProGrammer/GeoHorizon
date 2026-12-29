@@ -51,6 +51,8 @@ export interface Warning {
 /** Result fields of one position. */
 export interface ViewSummary {
   score: number | null
+  /** Listed spots of an area result: the score with trees 5 m lower and higher. */
+  score_range?: [number, number]
   known_fraction: number
   mean_horizon_deg: number | null
   worst_horizon_deg: number | null
@@ -208,12 +210,12 @@ export interface ImportFile {
 export interface ImportOptions {
   filename: string
   crs?: string
-  role?: 'detail' | 'far'
+  role?: 'detail' | 'far' | 'surface'
 }
 
 export interface ImportedDataset {
   filename: string
-  kind: 'elevation' | 'obstacles'
+  kind: 'elevation' | 'obstacles' | 'surface'
   role: string | null
   cell_size_m: number | null
   size_bytes: number | null
@@ -250,6 +252,18 @@ export const deleteDataset = (filename: string) =>
   request<{ deleted: string }>(`/ingest/datasets/${encodeURIComponent(filename)}`, {
     method: 'DELETE',
   })
+
+const heightPath = (osmType: string, osmId: number) => `/ingest/heights/${osmType}/${osmId}`
+
+export const setHeight = (osmType: string, osmId: number, height: number) =>
+  request<{ height: number }>(heightPath(osmType, osmId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ height }),
+  })
+
+export const removeHeight = (osmType: string, osmId: number) =>
+  request<{ height: null }>(heightPath(osmType, osmId), { method: 'DELETE' })
 
 /** Absolute, because MapLibre loads vector tiles in a worker. */
 export const obstacleTileUrl = (version: string) =>

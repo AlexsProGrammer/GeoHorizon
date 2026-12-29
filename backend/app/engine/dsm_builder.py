@@ -26,7 +26,7 @@ __all__ = [
     "forest_mask",
 ]
 
-FOREST_DEFAULT_HEIGHT = 30.0
+FOREST_DEFAULT_HEIGHT = 25.0
 BUILDING_DEFAULT_HEIGHT = 15.0
 # Narrow shapes: they would mostly miss every cell centre without all_touched.
 THIN_KINDS = ("tree", "tree_row", "hedge")
@@ -69,14 +69,15 @@ def fetch_obstacles(db_session, bbox_polygon) -> tuple[gpd.GeoDataFrame, gpd.Geo
     #  - read_postgis passes ``params`` straight to psycopg2 (via
     #    ``exec_driver_sql``), which uses pyformat placeholders (``%(name)s``),
     #    not SQLAlchemy's ``:name`` syntax.
-    buildings_sql = (
-        "SELECT id, name, estimated_height, ST_AsHexEWKB(geom) AS geom "
-        "FROM buildings WHERE ST_Intersects(geom, ST_GeomFromText(%(wkt)s, 4326))"
+    # A height entered by hand has priority over the one from OpenStreetMap.
+    select = (
+        "SELECT o.id, o.name, {kind}COALESCE(h.height, o.estimated_height) AS estimated_height, "
+        "ST_AsHexEWKB(o.geom) AS geom FROM {table} AS o "
+        "LEFT JOIN height_overrides AS h ON h.osm_type = o.osm_type AND h.osm_id = o.osm_id "
+        "WHERE ST_Intersects(o.geom, ST_GeomFromText(%(wkt)s, 4326))"
     )
-    forests_sql = (
-        "SELECT id, name, kind, estimated_height, ST_AsHexEWKB(geom) AS geom "
-        "FROM forests WHERE ST_Intersects(geom, ST_GeomFromText(%(wkt)s, 4326))"
-    )
+    buildings_sql = select.format(table="buildings", kind="")
+    forests_sql = select.format(table="forests", kind="o.kind, ")
 
     buildings_gdf = gpd.read_postgis(
         buildings_sql, bind, geom_col="geom", crs="EPSG:4326", params={"wkt": wkt}

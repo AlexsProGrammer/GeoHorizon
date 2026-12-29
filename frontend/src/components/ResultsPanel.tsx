@@ -4,7 +4,7 @@ import type { AreaResult, ViewSummary } from '../services/api'
 import { download, areaSpots, toGeoJson, toGpx } from '../services/export'
 import { QUALITY, qualityOfScore, type Goal } from '../services/quality'
 import { useIsPhone } from '../hooks/useMediaQuery'
-import { goalScore, rankSpots, reachesGreen } from '../services/spots'
+import { goalScore, rankSpots, reachesGreen, treeHeightRange } from '../services/spots'
 import MapLink from './MapLink'
 import { Group, selectClass } from './sidebar/controls'
 
@@ -38,12 +38,17 @@ const details = (p: ViewSummary): [string, string][] => [
   ['Path', typeof p.path_distance_m === 'number' ? `${p.path_distance_m} m` : '–'],
 ]
 
-function Score({ score, text }: { score: number | null; text: string }) {
+function Score({ p, score, goal }: { p: ViewSummary; score: number | null; goal: Goal }) {
+  // The range is one of open shares, so it says nothing about a far view.
+  const range = goal === 'sky' ? treeHeightRange(p) : null
   return (
     <span>
       <span className="mr-1 inline-block h-2 w-2 rounded-full"
         style={{ backgroundColor: QUALITY[qualityOfScore(score)].color }} />
-      {text}
+      {range ?? valueText(p, score, goal)}
+      {range && (
+        <span className="block text-[10px] font-normal text-amber-700">depends on tree height</span>
+      )}
     </span>
   )
 }
@@ -149,7 +154,7 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
                 <button onClick={() => focusOn([spot.lng, spot.lat])}
                   className="flex w-full items-center gap-2 text-left font-semibold">
                   <span>{rank + 1}.</span>
-                  <Score score={scores[rank]} text={valueText(spot.properties, scores[rank], goal)} />
+                  <Score p={spot.properties} score={scores[rank]} goal={goal} />
                   <span className="ml-auto text-emerald-700 underline">Show on map</span>
                 </button>
                 <dl className="mb-2 grid grid-cols-[auto_1fr] gap-x-3 text-zinc-600">
@@ -207,8 +212,7 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
                         </button>
                       </td>
                       <td className="whitespace-nowrap pr-2">
-                        <Score score={scores[rank]}
-                          text={valueText(spot.properties, scores[rank], goal)} />
+                        <Score p={spot.properties} score={scores[rank]} goal={goal} />
                       </td>
                       {details(spot.properties).map(([label, value]) => (
                         <td key={label} className="whitespace-nowrap pr-2">{value}</td>
@@ -237,6 +241,8 @@ export default function ResultsPanel({ result }: { result: AreaResult }) {
       <p className="text-xs text-zinc-500">
         {skipped.length > 0 && `Skipped: ${skipped.join(', ')}. `}
         Access rights are not checked.
+        {goal === 'sky' && spots.some((s) => s.properties.score !== null && !s.properties.score_range) &&
+          ' With filters, not every spot is checked for how much the tree height matters.'}
       </p>
     </div>
   )

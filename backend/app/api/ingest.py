@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 from geoalchemy2.shape import to_shape
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from pyproj import CRS
 from pyproj.exceptions import CRSError
 from shapely.geometry import mapping
@@ -17,7 +17,15 @@ from app.core.db import SessionLocal, engine
 from app.core.settings import IMPORT_DIR, PROCESSED_DIR
 from app.engine import prepared
 from app.engine.coverage import data_warnings
-from app.models.gis import Building, Dataset, Forest, Place, Water, Way
+from app.models.gis import (
+    Building,
+    Dataset,
+    Forest,
+    HeightOverride,
+    Place,
+    Water,
+    Way,
+)
 from app.worker import ingestion_tasks
 from app.worker.ingestion_tasks import (
     SUPPORTED_EXTS,
@@ -35,7 +43,7 @@ class StartIngestRequest(BaseModel):
     # Elevation files only.
     crs: str | None = None
     nodata: float | None = None
-    role: Literal["detail", "far"] | None = None
+    role: Literal["detail", "far", "surface"] | None = None
 
 
 def _classify(name: str) -> str:
@@ -106,7 +114,7 @@ def start(payload: StartIngestRequest):
 
 
 def _size_bytes(row: Dataset) -> int | None:
-    folder = PROCESSED_DIR if row.kind == "elevation" else IMPORT_DIR
+    folder = IMPORT_DIR if row.kind == "obstacles" else PROCESSED_DIR
     path = folder / row.filename
     return path.stat().st_size if path.is_file() else None
 
@@ -153,17 +161,58 @@ def delete_dataset(filename: str):
         session.delete(row)
 
     # The name is one from the table, written by an import.
-    if kind == "elevation":
+    if kind != "obstacles":
         for name in (filename, f"{filename}.aux.xml"):
             (PROCESSED_DIR / name).unlink(missing_ok=True)
         shutil.rmtree(settings.TERRAIN_CACHE_DIR / version, ignore_errors=True)
+    _prepare_again()
+    return {"deleted": filename}
+
+
+def _prepare_again() -> None:
+    """After a change of the data: remove what is outdated and write what is new."""
     try:
         if not jobs.calculation_running():
             prepared.remove_stale(engine, PROCESSED_DIR, settings.TERRAIN_CACHE_DIR)
     except Exception:
         log.warning("Could not remove prepared files", exc_info=True)
     ingestion_tasks.queue_preparation()
-    return {"deleted": filename}
+
+
+OsmType = Literal["node", "way", "relation"]
+
+
+class HeightRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    height: Annotated[float, Field(ge=1, le=400)]
+
+
+@router.put("/heights/{osm_type}/{osm_id}")
+def set_height(osm_type: OsmType, osm_id: int, payload: HeightRequest):
+    """Enter the height of one forest or building by hand."""
+    with SessionLocal() as session, session.begin():
+        if not any(
+            session.execute(
+                select(model.id).where(model.osm_type == osm_type, model.osm_id == osm_id).limit(1)
+            ).first()
+            for model in (Forest, Building)
+        ):
+            raise HTTPException(status_code=404, detail=f"Unknown object: {osm_type}/{osm_id}")
+        session.merge(HeightOverride(osm_type=osm_type, osm_id=osm_id, height=payload.height))
+    _prepare_again()
+    return {"height": payload.height}
+
+
+@router.delete("/heights/{osm_type}/{osm_id}")
+def remove_height(osm_type: OsmType, osm_id: int):
+    with SessionLocal() as session, session.begin():
+        row = session.get(HeightOverride, (osm_type, osm_id))
+        if row is None:
+            raise HTTPException(status_code=404, detail="No height was entered for this object.")
+        session.delete(row)
+    _prepare_again()
+    return {"height": None}
 
 
 @router.get("/status/{task_id}")

@@ -269,8 +269,11 @@ _OBSTACLE_LAYER = """
     WITH tile AS (SELECT ST_TileEnvelope(:z, :x, :y) AS area)
     SELECT ST_AsMVT(shapes, '{layer}') FROM (
         SELECT ST_AsMVTGeom(ST_Transform(o.geom, 3857), tile.area) AS geom,
-               o.estimated_height AS height
-        FROM {table} AS o, tile
+               COALESCE(h.height, o.estimated_height) AS height,
+               h.height IS NOT NULL AS by_hand, o.osm_type, o.osm_id
+        FROM {table} AS o
+        CROSS JOIN tile
+        LEFT JOIN height_overrides AS h ON h.osm_type = o.osm_type AND h.osm_id = o.osm_id
         WHERE o.geom && ST_Transform(tile.area, 4326)
     ) AS shapes
 """

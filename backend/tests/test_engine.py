@@ -151,6 +151,9 @@ class _NoFarDatasets:
     def scalars(self):
         return iter(self.names)
 
+    def all(self):
+        return []
+
 
 def test_build_terrain_model_fills_the_horizon_from_far_data(tmp_path, monkeypatch):
     x, y = terrain.OBSERVER_X, terrain.OBSERVER_Y

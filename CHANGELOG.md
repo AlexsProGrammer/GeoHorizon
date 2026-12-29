@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.6.1] - Unreleased
+Obstacle heights and certainty (audit 2 plan 05).
+
+**Upgrading:**
+- Rebuild and start the containers:
+  `docker compose --env-file .env -f docker/docker-compose.yml up --build -d`. The database is
+  migrated automatically, and the imported data is prepared again in the background.
+- The default tree height changed, so new calculations can rate positions better than before. Old
+  links keep the value they were made with.
+- Optional: import a surface model of your area to replace the guessed heights (see the
+  [data guide](README.md#surface-model-for-measured-heights)).
+
+### Added
+- Import of a surface model (DOM). Where it has data, the heights of trees and buildings are
+  measured instead of guessed. It has the role `surface` and is recognised by `dom` or `dsm` in the
+  file name. The data manager warns when it lies far above or below the ground, and shows where it
+  has data.
+- A height of a forest or building can be entered by hand, by clicking it in the obstacle layer. It
+  stays when the `.pbf` file is imported again.
+- The best spots of an area search show “depends on tree height” when trees 5 m lower or higher
+  would change their colour.
+- “Copy for the field check” in “One place” gives one table row for `docs/field-check.md`.
+- API: `PUT` and `DELETE /ingest/heights/{osm_type}/{osm_id}`, `score_range` for listed spots, and
+  `osm_type`, `osm_id` and `by_hand` in the obstacle tiles.
+
+### Changed
+- The default tree height is 25 m instead of 30 m.
+
 ## [0.6.0] - Unreleased
 Prepared terrain and data management (audit 2 plan 04).
 

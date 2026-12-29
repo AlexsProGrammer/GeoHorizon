@@ -89,9 +89,29 @@ class Dataset(Base):
     version: Mapped[str] = mapped_column(String, nullable=False, default=new_version)
 
 
+class HeightOverride(Base):
+    """A height entered by hand. Kept apart, so that it survives a new import."""
+
+    __tablename__ = "height_overrides"
+
+    osm_type: Mapped[str] = mapped_column(String, primary_key=True)
+    osm_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    height: Mapped[float] = mapped_column(REAL, nullable=False)
+
+
+def override_versions(session) -> list[str]:
+    """One entry per height entered by hand, for cache keys."""
+    rows = session.execute(
+        select(HeightOverride.osm_type, HeightOverride.osm_id, HeightOverride.height)
+        .order_by(HeightOverride.osm_type, HeightOverride.osm_id)
+    ).all()
+    return [f"{row.osm_type}/{row.osm_id}={row.height:g}" for row in rows]
+
+
 def data_versions(session) -> list[str]:
-    """The versions of everything that is imported."""
-    return list(session.execute(select(Dataset.version).order_by(Dataset.version)).scalars())
+    """The versions of everything that is imported or entered by hand."""
+    versions = session.execute(select(Dataset.version).order_by(Dataset.version)).scalars()
+    return list(versions) + override_versions(session)
 
 
 def upsert_dataset(connection, *, filename: str, coverage, **values) -> None:

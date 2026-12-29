@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Callable
@@ -20,13 +21,16 @@ from rasterio import features
 from rasterio.enums import Resampling
 from rasterio.transform import Affine
 from rasterio.vrt import WarpedVRT
+from rasterio.warp import reproject
 from rasterio.windows import Window
 from rio_cogeo.cogeo import cog_translate
 from rio_cogeo.profiles import cog_profiles
 from shapely.geometry import MultiPolygon, shape
 from shapely.ops import transform as shp_transform
+from sqlalchemy import select
 
-from app.models.gis import upsert_dataset
+from app.engine.coverage import SURFACE_MAX_CELL_M
+from app.models.gis import Dataset, upsert_dataset
 
 NODATA = -9999.0
 MIN_ELEVATION_M = -500.0
@@ -34,6 +38,39 @@ MAX_ELEVATION_M = 9000.0
 DETAIL_MAX_CELL_M = 20.0
 BLOCK = 1024
 COVERAGE_MAX_PIXELS = 1024
+# "dom" or "dsm" as a word of its own, so not in "freedom".
+SURFACE_NAME = re.compile(r"(?<![a-z])(dom|dsm)(?![a-z])", re.IGNORECASE)
+
+
+def named_like_surface(name: str) -> bool:
+    return SURFACE_NAME.search(Path(name).stem) is not None
+
+
+def surface_offset(surface: Path, grounds: list[Path]) -> float | None:
+    """Median of surface minus ground in metres, ``None`` without common cells.
+
+    Trees and roofs are a smaller part of most areas, so a large value means
+    another height system or the wrong file.
+    """
+    with rasterio.open(surface) as src:
+        scale = max(1.0, max(src.height, src.width) / COVERAGE_MAX_PIXELS)
+        shape = (round(src.height / scale), round(src.width / scale))
+        data = src.read(1, out_shape=shape, resampling=Resampling.nearest).astype(np.float32)
+        data[data == NODATA] = np.nan
+        transform = src.transform * Affine.scale(src.width / shape[1], src.height / shape[0])
+        crs = CRS.from_user_input(src.crs)
+    ground = np.full(shape, np.nan, np.float32)
+    for path in grounds:
+        layer = np.full(shape, np.nan, np.float32)
+        with rasterio.open(path) as src:
+            reproject(
+                source=rasterio.band(src, 1), destination=layer, dst_transform=transform,
+                dst_crs=crs.to_wkt(), dst_nodata=np.nan, resampling=Resampling.nearest,
+            )
+        np.copyto(ground, layer, where=np.isnan(ground))
+    difference = data - ground
+    difference = difference[np.isfinite(difference)]
+    return float(np.median(difference)) if difference.size else None
 
 
 def _blocks(height: int, width: int):
@@ -155,6 +192,27 @@ def output_name(path: Path) -> str:
     return f"{path.stem}{kind}_cog.tif"
 
 
+def _check_surface(engine, cog: Path, cell: float, out_dir: Path, name: str) -> float:
+    if cell > SURFACE_MAX_CELL_M:
+        raise ValueError(
+            f"A surface model needs cells of at most {SURFACE_MAX_CELL_M:g} m, "
+            f"these are {cell:g} m."
+        )
+    with engine.connect() as conn:
+        names = conn.execute(
+            select(Dataset.filename).where(
+                Dataset.kind == "elevation", Dataset.role == "detail", Dataset.filename != name
+            )
+        ).scalars().all()
+    grounds = [out_dir / n for n in names if (out_dir / n).is_file()]
+    offset = surface_offset(cog, grounds)
+    if offset is None:
+        raise ValueError(
+            "The surface model does not overlap any detailed elevation data. Import that first."
+        )
+    return round(offset, 2)
+
+
 def import_elevation(
     engine,
     path: Path,
@@ -205,18 +263,27 @@ def import_elevation(
         on_progress(85, "Measuring the coverage")
         coverage, valid_fraction = valid_outline(cog)
 
-        role = role or ("detail" if cell < DETAIL_MAX_CELL_M else "far")
+        if role is None:
+            if named_like_surface(path.name):
+                role = "surface"
+            else:
+                role = "detail" if cell < DETAIL_MAX_CELL_M else "far"
         epsg = out_crs.to_epsg()
         stats = {
             "valid_fraction": round(valid_fraction, 4),
             "zeros_treated_as_missing": zeros_missing,
             "source_file": path.name,
         }
+        # A surface model is its own kind: it is never calculated on.
+        kind = "surface" if role == "surface" else "elevation"
+        if kind == "surface":
+            on_progress(90, "Comparing with the ground")
+            stats["height_offset_m"] = _check_surface(engine, cog, cell, out_dir, out_path.name)
         with engine.begin() as conn:
             upsert_dataset(
                 conn,
                 filename=out_path.name,
-                kind="elevation",
+                kind=kind,
                 role=role,
                 crs=f"EPSG:{epsg}" if epsg else out_crs.to_wkt(),
                 cell_size_m=cell,

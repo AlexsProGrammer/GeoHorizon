@@ -15,6 +15,9 @@ export function warningText({ code, message, params }: Warning): string {
   if (code === 'NO_FAR_TERRAIN') {
     return `${message} Distant mountains may be missed. Add far terrain.`
   }
+  if (code === 'SURFACE_HEIGHTS_SUSPECT') {
+    return `${message} Check it, or delete it here.`
+  }
   if (code === 'NO_OBSTACLE_DATA') return `${message} Trees are not considered.`
   const km = params?.min_checked_km
   if (code !== 'HORIZON_DATA_LIMITED' || typeof km !== 'number') return message

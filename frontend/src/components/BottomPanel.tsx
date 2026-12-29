@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronUp } from 'lucide-react'
 import { currentRun, useMapStore, type MapState } from '../store/useMapStore'
 import { download, pointSpot, toGeoJson, toGpx } from '../services/export'
+import FieldCheckButton from './FieldCheckButton'
 import HorizonChart from './HorizonChart'
 import MapLink from './MapLink'
 import ResultsPanel, { buttonClass } from './ResultsPanel'
@@ -54,6 +55,7 @@ export function ResultContent({ collapsed = false }: { collapsed?: boolean }) {
               GeoJSON
             </button>
             <MapLink position={point.observer} />
+            <FieldCheckButton key={point.observer.join()} result={point} />
           </>
         )}
       </div>

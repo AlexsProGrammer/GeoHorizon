@@ -1,6 +1,6 @@
 # GeoHorizon audit
 
-Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0) are removed; the remaining IDs are unchanged.
+Date: 2026-12-28, version 0.4.1, commit `4f1b50b`. No application code was changed for the audit. Issues fixed since then (0.4.2, 0.4.3, 0.5.0, 0.6.0, 0.6.1) are removed; the remaining IDs are unchanged.
 
 This replaces the audit of 2026-12-27. Fixed issues were removed and the numbering starts again. Interface work is in [uiUX.md](uiUX.md).
 
@@ -10,7 +10,7 @@ This replaces the audit of 2026-12-27. Fixed issues were removed and the numberi
 
 What still stands between you and useful answers:
 
-1. **The input data.** Forest heights are a guess (30 m), and that guess decides most of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
+1. **The input data.** Forest heights are a guess until you import a surface model, and that guess decides much of the result (H1). Your OSM file covers only about 6% of your elevation data (H2).
 2. **Every change means a new calculation.** Turning the cone or changing the target altitude recalculates the whole skyline (H6, M1).
 
 ### How to read this
@@ -23,7 +23,7 @@ What still stands between you and useful answers:
 
 | ID | Issue | Area |
 |---|---|---|
-| H1 | The assumed tree height decides most of the result | Data |
+| H1 | Obstacle heights are not yet checked against reality | Data |
 | H2 | Your data has to be imported again and covers too little | Data |
 | H6 | Changing direction or target recalculates everything | Architecture |
 | M1 | Skylines are not cached | Speed |
@@ -33,27 +33,12 @@ What still stands between you and useful answers:
 
 ## High
 
-### H1. The assumed tree height decides most of the result [Tested]
+### H1. Obstacle heights are not yet checked against reality
 
-**Where:** [osm_heights.py:11](backend/app/worker/osm_heights.py#L11), [schemas.py](backend/app/api/schemas.py)
+Since 0.6.1 heights can come from a surface model or be entered by hand, the default is 25 m, and best spots say when their rating depends on it. What is left needs you, not a code change:
 
-None of the 201 forests in your OSM file has a height, so all get the default of 30 m. The same search in open countryside near Traunreut (looking west, 40° wide, target 2°, dense forest skipped) gives:
-
-| Trees / buildings | Green | Yellow | Red | Not enough data |
-|---|---|---|---|---|
-| 0 m / 0 m | 42% | 9% | 29% | 21% |
-| 15 m / 8 m | 14% | 9% | 67% | 11% |
-| 20 m / 10 m | 8% | 8% | 75% | 8% |
-| 25 m / 10 m | 5% | 8% | 81% | 6% |
-| 30 m / 15 m (default) | 3% | 7% | 87% | 3% |
-
-At a target of 2°, a 30 m forest blocks the view up to about 800 m away. This is why the map still looks mostly red. The engine is right for these inputs, but the inputs are guesses.
-
-**Fix:**
-
-1. Support a measured surface model (DOM) as a second elevation file. Obstacle height is then DOM minus DGM, with no guessing. Check whether the Bavarian open data portal offers one for your area.
-2. Until then, lower the default to about 25 m and show how sure a result is: calculate the best spots with lower and higher trees too, and mark those that stay good.
-3. Fill in [docs/field-check.md](docs/field-check.md). No place has been compared with reality yet.
+- **Import a surface model** (see the [data guide](README.md#surface-model-for-measured-heights)). None is in `data/import` yet, so forest heights are still guessed.
+- **Fill in [docs/field-check.md](docs/field-check.md)** with at least 5 places. No place has been compared with reality yet.
 
 ### H2. Your data has to be imported again and covers too little [Tested]
 
@@ -124,12 +109,11 @@ In a real 40° search, 50 of 1,390 positions had some unknown directions, and fo
 
 Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 
-1. **Measured surface model** instead of assumed tree heights (H1).
-2. **Stored 360° skylines** (H6), the base for most interface plans.
-3. **Visible area in km²**, farthest visible point and visible share per direction. The engine already checks each stretch of ground in point mode, so only the summing up is missing.
-4. **Sun, moon and planet positions** for a date and place. These can be calculated offline.
-5. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
-6. **Light pollution layer** for stargazing (optional).
+1. **Stored 360° skylines** (H6), the base for most interface plans.
+2. **Visible area in km²**, farthest visible point and visible share per direction. The engine already checks each stretch of ground in point mode, so only the summing up is missing.
+3. **Sun, moon and planet positions** for a date and place. These can be calculated offline.
+4. **Names of visible peaks** from OSM (`natural=peak`). The base map contains them, but the calculation needs them in the database.
+5. **Light pollution layer** for stargazing (optional).
 
 ---
 
@@ -139,7 +123,7 @@ Interface features are in [uiUX.md](uiUX.md). These need backend work first:
 |---|---|---|
 | 2 | Import better data | H2 |
 | 4 | Store 360° skylines on a fixed grid, with live direction and target | H6, M3 |
-| 5 | Support a measured surface model, then do the field check | H1 |
+| 5 | Import a surface model, then do the field check | H1 |
 | 6 | Rebuild the interface on top of this | uiUX.md |
 | 7 | The rest | low |
 

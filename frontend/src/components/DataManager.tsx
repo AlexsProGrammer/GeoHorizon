@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { isImporting, useDataStore } from '../store/useDataStore'
 import { useMapStore } from '../store/useMapStore'
-import type { ImportFile, ImportedDataset } from '../services/api'
+import type { ImportFile, ImportOptions, ImportedDataset } from '../services/api'
 import { isRunning } from '../services/jobTracker'
 import { warningText } from '../services/warnings'
 import { buttonClass } from './ResultsPanel'
@@ -24,7 +24,7 @@ const inputClass = 'rounded border border-zinc-300 bg-white px-1.5 py-1 text-xs 
 function ImportRow({ file }: { file: ImportFile }) {
   const start = useDataStore((s) => s.start)
   const [crs, setCrs] = useState('')
-  const [role, setRole] = useState<'' | 'detail' | 'far'>('')
+  const [role, setRole] = useState<'' | NonNullable<ImportOptions['role']>>('')
   const job = file.job
   const running = job !== null && isRunning(job.state)
 
@@ -53,6 +53,7 @@ function ImportRow({ file }: { file: ImportFile }) {
               <option value="">Role: automatic</option>
               <option value="detail">Detail</option>
               <option value="far">Far</option>
+              <option value="surface">Surface (DOM)</option>
             </select>
           </>
         )}
@@ -130,7 +131,7 @@ function datasetDetails(d: ImportedDataset): string {
   return [
     new Date(d.imported_at).toLocaleDateString(),
     d.size_bytes === null ? null : megabytes(d.size_bytes),
-    d.kind === 'elevation' ? `${d.cell_size_m?.toFixed(0)} m cells, ${d.role}` : null,
+    d.kind === 'obstacles' ? null : `${d.cell_size_m?.toFixed(0)} m cells, ${d.role}`,
     d.kind === 'obstacles' ? `${objects.toLocaleString()} objects` : null,
   ]
     .filter(Boolean)
@@ -171,7 +172,8 @@ function DatasetRow({ dataset }: { dataset: ImportedDataset }) {
 const LAYER_TOGGLES = [
   ['showElevation', 'Elevation coverage'],
   ['showObstacleCoverage', 'Obstacle coverage'],
-  ['showObstacles', 'Forests and buildings (zoom in)'],
+  ['showObstacles', 'Forests and buildings (zoom in, click one to set its height)'],
+  ['showMeasured', 'Measured heights (surface model)'],
 ] as const
 
 export default function DataManager() {

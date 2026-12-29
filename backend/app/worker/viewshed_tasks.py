@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+import numpy as np
 from pyproj import Transformer
 from shapely.geometry import Point, shape
 from shapely.ops import transform as shp_transform
@@ -25,6 +26,7 @@ from app.engine.area_search import (
 )
 from app.engine.ranking import best_spots
 from app.engine.horizon import view_azimuths
+from app.engine.prepared import VEGETATION_UNKNOWN
 from app.engine.scoring import horizon_warnings
 from app.engine.sightlines import RAY_STEP_DEG, point_view
 from app.engine.terrain_model import TerrainModel, build_terrain_model
@@ -100,6 +102,31 @@ def _refine(job_id: str, model: TerrainModel, points: list, params: dict,
         features[index]["properties"].update(feature["properties"])
 
 
+# How far off the assumed tree height may be.
+TREE_HEIGHT_DOUBT_M = 5.0
+
+
+def _certainty(job_id: str, model: TerrainModel, points: list, params: dict,
+               features: list[dict], listed: list[int]) -> None:
+    """Add ``score_range`` to the listed spots: the score with lower and higher trees."""
+    scores = {index: [features[index]["properties"]["score"]] for index in listed}
+    if np.any(model.flags & VEGETATION_UNKNOWN):
+        tree = params["tree_height"]
+        for height in (max(0.0, tree - TREE_HEIGHT_DOUBT_M), tree + TREE_HEIGHT_DOUBT_M):
+            variant = score_points(
+                model.with_tree_height(height), [points[i] for i in listed], params,
+                threads=settings.VIEWSHED_THREADS,
+                ray_step=RAY_STEP_DEG,
+                is_cancelled=lambda: jobs.is_cancelled(job_id),
+            )
+            for index, feature in zip(listed, variant):
+                scores[index].append(feature["properties"]["score"])
+    for index, values in scores.items():
+        if values[0] is not None:
+            known = [value for value in values if value is not None]
+            features[index]["properties"]["score_range"] = [min(known), max(known)]
+
+
 def _area_search(job_id: str, params: dict) -> dict:
     area = shape(params["search_area"])
     model = _load_terrain(job_id, params, area)
@@ -140,7 +167,10 @@ def _area_search(job_id: str, params: dict) -> dict:
     # Indices into ``features``, for the two goals of the app.
     best = best_spots(features, points, params["grid_step_m"])
     best_view = best_spots(features, points, params["grid_step_m"], by="view_distance_km")
-    _refine(job_id, model, points, params, features, sorted(set(best) | set(best_view)))
+    listed = sorted(set(best) | set(best_view))
+    _refine(job_id, model, points, params, features, listed)
+    jobs.update(job_id, 96, "Checking the tree heights")
+    _certainty(job_id, model, points, params, features, listed)
     jobs.update(job_id, 97, "Saving the result")
     return {
         "type": "FeatureCollection",

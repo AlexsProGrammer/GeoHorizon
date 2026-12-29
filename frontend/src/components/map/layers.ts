@@ -103,6 +103,7 @@ export function addOverlays(map: maplibregl.Map) {
   const below = firstNames(map)
   addShape(map, 'gh-elevation-coverage', '#7c3aed', 0.08)
   addShape(map, 'gh-obstacle-coverage', '#b45309', 0.08)
+  addShape(map, 'gh-surface-coverage', '#0e7490', 0.12)
   map.addSource('gh-coverage', { type: 'geojson', data: EMPTY })
   map.addLayer({
     id: 'gh-coverage', type: 'line', source: 'gh-coverage',
@@ -248,7 +249,7 @@ export function setRay(map: maplibregl.Map, line: [number, number][] | null) {
   })
 }
 
-const OBSTACLE_LAYERS = [
+export const OBSTACLE_LAYERS = [
   { id: 'gh-obstacles-vegetation', sourceLayer: 'vegetation', color: '#15803d' },
   { id: 'gh-obstacles-buildings', sourceLayer: 'buildings', color: '#9a3412' },
 ]
@@ -265,8 +266,15 @@ function coverageOf(datasets: ImportedDataset[], kind: ImportedDataset['kind']):
 export function setDataLayers(
   map: maplibregl.Map,
   datasets: ImportedDataset[],
-  show: { showElevation: boolean; showObstacleCoverage: boolean; showObstacles: boolean },
+  show: {
+    showElevation: boolean
+    showObstacleCoverage: boolean
+    showObstacles: boolean
+    showMeasured: boolean
+  },
+  heightsRevision: number,
 ) {
+  setData(map, 'gh-surface-coverage', show.showMeasured ? coverageOf(datasets, 'surface') : null)
   setData(map, 'gh-elevation-coverage', show.showElevation ? coverageOf(datasets, 'elevation') : null)
   setData(
     map,
@@ -279,6 +287,7 @@ export function setDataLayers(
     .filter((d) => d.kind === 'obstacles')
     .map((d) => d.imported_at)
     .sort()
+    .concat(String(heightsRevision))
     .join(',')
   const source = `gh-obstacles-${version}`
   const present = map.getLayer(OBSTACLE_LAYERS[0].id)

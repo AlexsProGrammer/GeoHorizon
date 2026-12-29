@@ -154,7 +154,7 @@ def _row(kind, geometry, role=None, filename="dem.tif"):
 
     return SimpleNamespace(
         kind=kind, role=role, filename=filename, crs="EPSG:25832",
-        coverage=from_shape(geometry, srid=4326),
+        coverage=from_shape(geometry, srid=4326), stats=None,
     )
 
 

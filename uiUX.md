@@ -94,7 +94,7 @@ Visible ground   Farthest point   Widest open section   Data checked
 | Height above surroundings | How much higher you are than the land within 1 km | No |
 | Main obstacle | Forest, building or terrain, with distance | Only the distance |
 | Data checked | Distance per direction | Yes, but only as one shortest value |
-| Certainty | Share of directions with enough data, and whether other tree heights change the result | First part yes, but never shown |
+| Certainty | Share of directions with enough data, and whether other tree heights change the result | Tree heights: shown for the best spots. Share of data: never shown |
 
 ### Visible ground
 

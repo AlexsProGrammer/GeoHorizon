@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS: DefaultSettings = {
   targetAltitudeDeg: 2,
   horizonKm: 100,
   observerHeight: 1.8,
-  treeHeight: 30,
+  treeHeight: 25,
   buildingHeight: 15,
   displaySpacingM: 50,
   gridStepM: 50,

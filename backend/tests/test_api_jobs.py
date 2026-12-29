@@ -378,7 +378,8 @@ def test_the_best_spots_of_a_wide_view_are_calculated_again_finely(data, monkeyp
     for index, properties, feature in zip(listed, fine, fine_features):
         kept = result["features"][index]
         assert kept["geometry"] == feature["geometry"]
-        assert {k: v for k, v in kept["properties"].items() if k != "path_distance_m"} == properties
+        added = {"path_distance_m", "score_range"}
+        assert {k: v for k, v in kept["properties"].items() if k not in added} == properties
         assert "path_distance_m" in kept["properties"]
 
 
